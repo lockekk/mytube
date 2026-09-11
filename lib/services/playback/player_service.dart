@@ -223,10 +223,17 @@ class PlayerService extends ChangeNotifier {
   /// puts it straight. The user's own choice of video or audio is never
   /// touched — [_videoVisible] still holds that.
   Future<void> setForeground(bool value) async {
-    if (_foreground == value) return;
-    _foreground = value;
+    final changed = _foreground != value;
     final wasPlaying = _playing;
+    _foreground = value;
+
+    // Re-applied even when the flag has not moved. This is the one place
+    // that can put the video track back if it ever drifted out of step
+    // with the surface the UI is drawing, and coming back to the screen
+    // is exactly when the user would notice that it had.
     await _applyVideoTrack();
+    if (!changed) return;
+
     _applyWakelock();
     // The surface can go before this runs, taking playback with it, so
     // put it back. Only when it was actually playing — a deliberate
@@ -241,14 +248,34 @@ class PlayerService extends ChangeNotifier {
     _publish();
   }
 
-  Future<void> _applyVideoTrack() async {
-    try {
-      await player.setVideoTrack(
-        videoVisible && _foreground ? VideoTrack.auto() : VideoTrack.no(),
-      );
-    } catch (e) {
-      DebugLogger.log(_tag, 'could not switch video track: $e');
-    }
+  /// Whatever video-track change is still in flight.
+  ///
+  /// The lifecycle callbacks fire and forget, so a quick hide/show sends
+  /// two of these off at once. Without a chain the two awaits can land
+  /// in either order, and `no` arriving last leaves the player decoding
+  /// no video while the flag — and the surface on screen — say it should
+  /// be. That is silent: audio carries on, the picture never returns,
+  /// and toggling video off and on cannot mend it because
+  /// [setVideoVisible] sees the mode it already has and returns.
+  Future<void>? _trackWork;
+
+  /// Brings the decoded video track into line with what should be on
+  /// screen. Safe to call when nothing has changed.
+  Future<void> _applyVideoTrack() {
+    // The wanted state is read when the work runs, not when it is
+    // queued, so whichever call is last to be scheduled decides — and
+    // the earlier ones cannot overwrite it on their way out.
+    final work = (_trackWork ?? Future<void>.value()).then((_) async {
+      try {
+        await player.setVideoTrack(
+          videoVisible && _foreground ? VideoTrack.auto() : VideoTrack.no(),
+        );
+      } catch (e) {
+        DebugLogger.log(_tag, 'could not switch video track: $e');
+      }
+    });
+    _trackWork = work;
+    return work;
   }
 
   Future<void> togglePlayPause() async {

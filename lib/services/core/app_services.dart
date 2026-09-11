@@ -61,6 +61,13 @@ class AppServices {
       // a flicker with nothing behind it.
       onHide: () => unawaited(player.setForeground(false)),
       onShow: () => unawaited(player.setForeground(true)),
+      // Belt and braces. onShow is the transition that should bring the
+      // picture back, but the framework walks a state machine to work
+      // these out and a jump in what the platform reports can skip one.
+      // setForeground re-applies the video track whether or not the flag
+      // moved, so arriving here a second time costs nothing and a
+      // missed onShow no longer strands the player with no video.
+      onResume: () => unawaited(player.setForeground(true)),
     );
   }
 
