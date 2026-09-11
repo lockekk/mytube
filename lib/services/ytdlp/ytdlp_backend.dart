@@ -1,5 +1,66 @@
 import '../../models/queue_item.dart';
 
+/// How much to spend, in bytes, on a download.
+///
+/// Lives here rather than with the settings because it is part of what
+/// a backend is asked for, and both backends have to agree on it.
+enum DownloadQuality {
+  /// Whatever YouTube serves at its best, merged. Large.
+  best(label: 'Best', detail: 'Best available', cap: null),
+
+  /// Enough for a phone screen at a fraction of the bytes.
+  small(label: '720p', detail: 'Smaller — up to 720p', cap: 720),
+
+  /// For talks and anything where the picture barely matters.
+  smallest(label: '360p', detail: 'Smallest — up to 360p', cap: 360);
+
+  const DownloadQuality({
+    required this.label,
+    required this.detail,
+    required this.cap,
+  });
+
+  /// Short name for a segmented button.
+  final String label;
+
+  /// One line describing the choice, for the settings subtitle.
+  final String detail;
+
+  /// Preferred ceiling on picture height, or null for no ceiling.
+  final int? cap;
+
+  /// Stored in preferences, so the name is part of the file format.
+  static DownloadQuality fromName(String? name) =>
+      DownloadQuality.values.firstWhere(
+        (q) => q.name == name,
+        orElse: () => DownloadQuality.best,
+      );
+
+  /// yt-dlp's `-S` sort, which expresses this choice as a *preference*
+  /// over the formats that actually exist.
+  ///
+  /// Deliberately not a `-f` filter: a hard `height<=720` fails outright
+  /// on a video published only at 1080p, and "smaller, please" must
+  /// never mean "refuse to download". Lives on the seam both backends
+  /// share so the two platforms cannot drift into fetching different
+  /// things.
+  String sortSpec(PlaybackMode mode) {
+    if (mode == PlaybackMode.audio) {
+      // Audio carries no picture to shrink, so the cap does nothing
+      // here. Anything but Best prefers the smaller file, and the
+      // smallest tier also prefers a lower bitrate.
+      return switch (this) {
+        DownloadQuality.best => 'ext:m4a:mp4,acodec:m4a',
+        DownloadQuality.small => '+size,ext:m4a:mp4,acodec:m4a',
+        DownloadQuality.smallest => '+abr,+size,ext:m4a:mp4,acodec:m4a',
+      };
+    }
+    final cap = this.cap;
+    if (cap == null) return 'ext:mp4:m4a,acodec:m4a';
+    return 'res:$cap,+size,ext:mp4:m4a,acodec:m4a';
+  }
+}
+
 class YtdlpException implements Exception {
   final String message;
 
@@ -74,6 +135,7 @@ abstract class YtdlpBackend {
     required String url,
     required String directory,
     required PlaybackMode mode,
+    required DownloadQuality quality,
     void Function(YtdlpProgress)? onProgress,
   });
 

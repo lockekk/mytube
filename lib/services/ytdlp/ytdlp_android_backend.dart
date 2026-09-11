@@ -67,6 +67,7 @@ class YtdlpAndroidBackend implements YtdlpBackend {
     required String url,
     required String directory,
     required PlaybackMode mode,
+    required DownloadQuality quality,
     void Function(YtdlpProgress)? onProgress,
   }) {
     final requestId = 'dl-${_nextId++}';
@@ -92,6 +93,9 @@ class YtdlpAndroidBackend implements YtdlpBackend {
             'url': url.trim(),
             'directory': directory,
             'audioOnly': mode == PlaybackMode.audio,
+            // Built here rather than in Kotlin so both platforms sort
+            // formats by the same spec and cannot drift apart.
+            'sort': quality.sortSpec(mode),
           },
         );
         if (raw == null) {

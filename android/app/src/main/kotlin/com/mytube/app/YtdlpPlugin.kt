@@ -175,7 +175,10 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
                     return
                 }
                 val audioOnly = map["audioOnly"] as? Boolean ?: false
-                submit { runDownload(id, url, directory, audioOnly, result) }
+                // Dart owns the format sort so both platforms fetch the
+                // same thing; fall back to the old spec if it is absent.
+                val sort = map["sort"] as? String
+                submit { runDownload(id, url, directory, audioOnly, sort, result) }
             }
 
             // Cancellation must not wait behind the running download on
@@ -224,6 +227,7 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
         url: String,
         directory: String,
         audioOnly: Boolean,
+        sort: String?,
         result: MethodChannel.Result,
     ) {
         if (!ensureInitialized()) {
@@ -232,7 +236,7 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
         }
         try {
             File(directory).mkdirs()
-            val request = buildRequest(url, directory, audioOnly)
+            val request = buildRequest(url, directory, audioOnly, sort)
 
             val response = YoutubeDL.getInstance().execute(request, id) { progress, etaSeconds, line ->
                 emit(
@@ -289,7 +293,12 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
      * on the same file naming, the same stream choices, and the same
      * printed metadata contract.
      */
-    private fun buildRequest(url: String, directory: String, audioOnly: Boolean): YoutubeDLRequest {
+    private fun buildRequest(
+        url: String,
+        directory: String,
+        audioOnly: Boolean,
+        sort: String?,
+    ): YoutubeDLRequest {
         val request = YoutubeDLRequest(url)
         request.addOption("--no-playlist")
         request.addOption("--no-warnings")
@@ -303,10 +312,10 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
         request.addOption("-o", "$directory/%(title).200B [%(id)s].%(ext)s")
         if (audioOnly) {
             request.addOption("-f", "bestaudio/best")
-            request.addOption("-S", "ext:m4a:mp4,acodec:m4a")
+            request.addOption("-S", sort ?: "ext:m4a:mp4,acodec:m4a")
         } else {
             request.addOption("-f", "bestvideo+bestaudio/best")
-            request.addOption("-S", "ext:mp4:m4a,acodec:m4a")
+            request.addOption("-S", sort ?: "ext:mp4:m4a,acodec:m4a")
             request.addOption("--merge-output-format", "mp4")
         }
         return request

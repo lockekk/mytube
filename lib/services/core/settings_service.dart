@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/queue_item.dart';
+import '../ytdlp/ytdlp_backend.dart';
 
 /// User preferences, persisted as they change.
 class SettingsService extends ChangeNotifier {
@@ -15,6 +16,7 @@ class SettingsService extends ChangeNotifier {
   static const _kSplitStacked = 'splitStacked';
   static const _kSplitSideBySide = 'splitSideBySide';
   static const _kResumeLast = 'resumeLastPlayed';
+  static const _kDownloadQuality = 'downloadQuality';
   static const _kLastPlayedId = 'lastPlayedId';
   static const _kAutoPlayNext = 'autoPlayNext';
   static const _kAutoUpdateYtdlp = 'autoUpdateYtdlp';
@@ -28,6 +30,7 @@ class SettingsService extends ChangeNotifier {
   double _splitStacked = 0.5;
   double _splitSideBySide = 0.6;
   bool _resumeLastPlayed = true;
+  DownloadQuality _downloadQuality = DownloadQuality.best;
   String? _lastPlayedId;
   bool _autoPlayNext = true;
   bool _autoUpdateYtdlp = true;
@@ -63,6 +66,14 @@ class SettingsService extends ChangeNotifier {
   double get splitStacked => _splitStacked;
   double get splitSideBySide => _splitSideBySide;
 
+  /// How much to spend on a download: everything YouTube offers, or
+  /// a smaller file.
+  ///
+  /// Best by default — the app exists to watch things offline, and
+  /// quietly handing someone a worse copy than they asked for is the
+  /// wrong default to pick on their behalf.
+  DownloadQuality get downloadQuality => _downloadQuality;
+
   /// Reopen on whatever was playing last, at the position it reached.
   ///
   /// On by default: the app exists to be closed and come back to, and a
@@ -94,6 +105,8 @@ class SettingsService extends ChangeNotifier {
     _splitStacked = _readSplit(prefs, _kSplitStacked, 0.5);
     _splitSideBySide = _readSplit(prefs, _kSplitSideBySide, 0.6);
     _resumeLastPlayed = prefs.getBool(_kResumeLast) ?? true;
+    _downloadQuality =
+        DownloadQuality.fromName(prefs.getString(_kDownloadQuality));
     _lastPlayedId = prefs.getString(_kLastPlayedId);
     _autoPlayNext = prefs.getBool(_kAutoPlayNext) ?? true;
     _autoUpdateYtdlp = prefs.getBool(_kAutoUpdateYtdlp) ?? true;
@@ -133,6 +146,14 @@ class SettingsService extends ChangeNotifier {
     _sleepTimerPresets = List.of(defaultSleepPresets);
     notifyListeners();
     await _writePresets();
+  }
+
+  /// Applies to downloads that have not started yet. Anything already
+  /// on disk keeps whatever it was fetched at.
+  Future<void> setDownloadQuality(DownloadQuality value) async {
+    _downloadQuality = value;
+    notifyListeners();
+    await _prefs?.setString(_kDownloadQuality, value.name);
   }
 
   Future<void> setResumeLastPlayed(bool value) async {

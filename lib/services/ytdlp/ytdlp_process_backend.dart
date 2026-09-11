@@ -54,6 +54,7 @@ class YtdlpProcessBackend implements YtdlpBackend {
     required String url,
     required String directory,
     required PlaybackMode mode,
+    required DownloadQuality quality,
     void Function(YtdlpProgress)? onProgress,
   }) {
     final completer = Completer<YtdlpResult>();
@@ -73,6 +74,7 @@ class YtdlpProcessBackend implements YtdlpBackend {
         url: url,
         directory: directory,
         mode: mode,
+        quality: quality,
         ffmpeg: tools.ffmpegPath,
       );
       DebugLogger.log(_tag, 'start: $bin ${args.join(' ')}');
@@ -214,6 +216,7 @@ class YtdlpProcessBackend implements YtdlpBackend {
     required String url,
     required String directory,
     required PlaybackMode mode,
+    required DownloadQuality quality,
     required String? ffmpeg,
   }) {
     final sep = Platform.pathSeparator;
@@ -231,7 +234,7 @@ class YtdlpProcessBackend implements YtdlpBackend {
       '--print',
       'before_dl:$_metaPrefix%(id)s\t%(title)s\t%(duration)s',
       '-o', '$directory$sep%(title).200B [%(id)s].%(ext)s',
-      ..._formatArgs(mode, ffmpeg),
+      ..._formatArgs(mode, quality, ffmpeg),
       '--',
       url.trim(),
     ];
@@ -239,14 +242,18 @@ class YtdlpProcessBackend implements YtdlpBackend {
 
   /// Stream selection. Audio mode asks for audio only — that is the point
   /// of the mode, and it is typically a tenth of the bytes.
-  static List<String> _formatArgs(PlaybackMode mode, String? ffmpeg) {
+  static List<String> _formatArgs(
+    PlaybackMode mode,
+    DownloadQuality quality,
+    String? ffmpeg,
+  ) {
     if (mode == PlaybackMode.audio) {
       return <String>[
         if (ffmpeg != null) ...['--ffmpeg-location', ffmpeg],
         '-f', 'bestaudio/best',
         // Re-encoding costs quality and time; m4a is already what YouTube
         // serves for its best audio and every target platform plays it.
-        '-S', 'ext:m4a:mp4,acodec:m4a',
+        '-S', quality.sortSpec(mode),
       ];
     }
     if (ffmpeg == null) {
@@ -257,10 +264,11 @@ class YtdlpProcessBackend implements YtdlpBackend {
     return <String>[
       '--ffmpeg-location', ffmpeg,
       '-f', 'bestvideo+bestaudio/best',
-      '-S', 'ext:mp4:m4a,acodec:m4a',
+      '-S', quality.sortSpec(mode),
       '--merge-output-format', 'mp4',
     ];
   }
+
 
   /// Removes what a killed download left behind: the `.part` it was
   /// mid-write on, the `.temp.` file an interrupted merge was building,

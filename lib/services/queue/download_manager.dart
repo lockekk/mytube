@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
+import '../core/settings_service.dart';
 import '../storage/storage_service.dart';
 import '../ytdlp/youtube_url.dart';
 import '../ytdlp/ytdlp_backend.dart';
@@ -123,7 +124,9 @@ class DownloadManager extends ChangeNotifier {
 
     final item = QueueItem.fresh(url)
       ..videoId = YoutubeUrl.videoIdOf(url);
-    _items.add(item);
+    // Newest first: what you just shared is almost always what you
+    // want next, and the queue downloads from the top.
+    _items.insert(0, item);
     notifyListeners();
     _scheduleSave();
     unawaited(_pump());
@@ -287,6 +290,9 @@ class DownloadManager extends ChangeNotifier {
       url: item.url,
       directory: directory,
       mode: item.mode,
+      // Read now rather than when the item was queued, so changing
+      // the setting affects everything still waiting.
+      quality: SettingsService.instance.downloadQuality,
       onProgress: (progress) {
         // A progress tick for a download that has since been cancelled
         // must not resurrect its row.
