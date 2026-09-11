@@ -307,17 +307,33 @@ class _AudioHeader extends StatelessWidget {
   }
 }
 
-class _Scrubber extends StatelessWidget {
+class _Scrubber extends StatefulWidget {
   const _Scrubber({required this.services});
 
   final AppServices services;
 
   @override
+  State<_Scrubber> createState() => _ScrubberState();
+}
+
+class _ScrubberState extends State<_Scrubber> {
+  /// Where the finger is, while it is down.
+  ///
+  /// Non-null means the user owns the thumb and the position stream must
+  /// not move it. Without this the thumb showed whatever the player last
+  /// reported, which lags the finger and keeps advancing as playback
+  /// continues — so it wandered during the drag and carried on after
+  /// release, while every tick fired another seek.
+  double? _dragMs;
+
+  @override
   Widget build(BuildContext context) {
-    final player = services.player;
+    final player = widget.services.player;
     final max = player.duration.inMilliseconds.toDouble();
-    final value =
+    final live =
         player.position.inMilliseconds.clamp(0, player.duration.inMilliseconds);
+    final value = _dragMs ?? live.toDouble();
+    final shown = Duration(milliseconds: value.round());
     final scheme = Theme.of(context).colorScheme;
 
     return Column(
@@ -332,11 +348,22 @@ class _Scrubber extends StatelessWidget {
           child: Slider(
             // A zero-length media has nothing to drag, and Slider
             // rejects max == min.
-            value: max <= 0 ? 0 : value.toDouble(),
+            value: max <= 0 ? 0 : value.clamp(0, max),
             max: max <= 0 ? 1 : max,
-            onChanged: max <= 0
+            onChangeStart:
+                max <= 0 ? null : (v) => setState(() => _dragMs = v),
+            onChanged: max <= 0 ? null : (v) => setState(() => _dragMs = v),
+            // One seek, on release. Seeking every tick of the drag made
+            // the player chase the finger and never catch up.
+            onChangeEnd: max <= 0
                 ? null
-                : (v) => player.seek(Duration(milliseconds: v.round())),
+                : (v) async {
+                    await player.seek(Duration(milliseconds: v.round()));
+                    // Only now: releasing the thumb before the seek has
+                    // landed would snap it back to the old position for
+                    // a frame.
+                    if (mounted) setState(() => _dragMs = null);
+                  },
           ),
         ),
         Padding(
@@ -344,7 +371,9 @@ class _Scrubber extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(formatRemaining(player.position),
+              // Follows the thumb, so a drag reads out where it is
+              // heading rather than where playback still is.
+              Text(formatRemaining(shown),
                   style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
               Text(formatRemaining(player.duration),
                   style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
