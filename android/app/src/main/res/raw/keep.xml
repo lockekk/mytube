@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  audio_service looks the notification icon up by name at runtime, which
+  the resource shrinker cannot see. Without this it is stripped from the
+  release APK and the notification falls back to a blank icon.
+-->
+<resources
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_mytube" />

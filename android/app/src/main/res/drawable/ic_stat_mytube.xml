@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Notification small icon.
+
+  Android throws away the colour of a small icon and keeps only its
+  alpha, so the launcher icon cannot serve here: it is a solid rounded
+  square, and a solid square is exactly what the shade drew. This is the
+  same mark reduced to what survives that treatment — the play disc with
+  the triangle knocked out of it, over the download bar.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="#FFFFFFFF">
+    <!-- Disc with the play triangle cut out, so the triangle reads as a
+         hole rather than a second shape sitting on top. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M12,2 A7,7 0 1,1 11.99,2 Z M10,5.8 L15,9 L10,12.2 Z" />
+    <!-- The bar the arrow lands on in the launcher icon. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M7,19 L17,19 A1,1 0 0,1 17,21 L7,21 A1,1 0 0,1 7,19 Z" />
+</vector>
