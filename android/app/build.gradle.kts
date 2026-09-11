@@ -103,6 +103,14 @@ android {
 
     buildTypes {
         release {
+            // R8 runs on release builds and strips reflectively-used
+            // classes out of the yt-dlp bridge's dependencies. See
+            // proguard-rules.pro for what breaks without this.
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+
             // Falls back to the debug key so a plain `flutter run
             // --release` still works on a machine with no keystore. An
             // APK built that way is fine for local testing but must not
