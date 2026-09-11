@@ -23,7 +23,9 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
   final PlayerService _player;
   late final StreamSubscription<void> _sub;
 
-  String? _lastItemId;
+  /// Everything the notification actually shows, so a change to any of
+  /// it is re-published and nothing else is.
+  String? _lastDescription;
 
   @override
   Future<void> play() => _player.play();
@@ -52,23 +54,29 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
   void _publish() {
     final item = _player.current;
 
-    // Re-publishing an unchanged MediaItem makes the notification flicker,
-    // so only push it when the track actually changes.
-    if (item != null && item.id != _lastItemId) {
-      _lastItemId = item.id;
-      mediaItem.add(MediaItem(
-        id: item.id,
-        title: item.title,
-        duration: item.durationSeconds == null
-            ? null
-            : Duration(seconds: item.durationSeconds!),
-        // Shown as the notification subtitle; tells the user at a glance
-        // whether this entry kept its video.
-        artist: item.mode == PlaybackMode.audio ? 'Audio' : 'Video',
-      ));
-    } else if (item == null && _lastItemId != null) {
-      _lastItemId = null;
-      mediaItem.add(null);
+    // Re-publishing an unchanged MediaItem makes the notification
+    // flicker, so push only when something shown in it differs. Keying
+    // on the id alone was not enough: switching an item between video
+    // and audio keeps the same id, and a duration usually arrives after
+    // playback has already started, so the notification was left
+    // describing the item as it was when it opened.
+    final description = item == null
+        ? null
+        : '${item.id}|${item.mode.name}|${item.durationSeconds}|${item.title}';
+    if (description != _lastDescription) {
+      _lastDescription = description;
+      mediaItem.add(item == null
+          ? null
+          : MediaItem(
+              id: item.id,
+              title: item.title,
+              duration: item.durationSeconds == null
+                  ? null
+                  : Duration(seconds: item.durationSeconds!),
+              // Shown as the notification subtitle; tells the user at a
+              // glance whether this entry kept its video.
+              artist: item.mode == PlaybackMode.audio ? 'Audio' : 'Video',
+            ));
     }
 
     playbackState.add(PlaybackState(

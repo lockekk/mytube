@@ -86,9 +86,16 @@ class PlayerService extends ChangeNotifier {
       _position = value;
       final item = _current;
       if (item != null) _queue.rememberPosition(item.id, value.inSeconds);
-      // Position ticks several times a second. Notifying listeners is
-      // cheap enough, but pushing every tick into the media notification
-      // is not, so those go out on the throttled path in _publish.
+      // Deliberately not _publish(). The media session extrapolates
+      // position from the last update, its timestamp and the speed, so
+      // a steady tick tells it nothing it cannot work out — and every
+      // publish makes audio_service re-post the notification. At four
+      // a second Android rate-limits those, which leaves the
+      // notification stuck on an older frame than the session: its
+      // buttons then send the state that is already true (pause while
+      // paused), so nothing happens and the controls look dead.
+      // Position reaches the session on the state changes below, and
+      // after a seek, which are the only times it actually jumps.
       notifyListeners();
     }));
     _subs.add(player.stream.duration.listen((value) {
@@ -103,18 +110,63 @@ class PlayerService extends ChangeNotifier {
     }));
   }
 
-  DateTime _lastPublish = DateTime.fromMillisecondsSinceEpoch(0);
+  /// How often state may be pushed to the media session. The in-app UI
+  /// is notified every time regardless; only the notification is paced.
+  static const _publishWindow = Duration(milliseconds: 250);
 
+  DateTime _lastPublish = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _publishTimer;
+
+  /// Tells listeners immediately, and the media session at most four
+  /// times a second.
+  ///
+  /// The throttle *defers* the extra events rather than dropping them,
+  /// which matters more than it looks: opening an item makes
+  /// `buffering`, `duration` and `playing` all fire within a few
+  /// milliseconds. Dropping everything after the first discarded
+  /// `playing` — exactly the one the notification needs — so the
+  /// session kept a stale paused state. Its play button then called
+  /// play() on an already-playing player, which changes nothing and
+  /// emits nothing, leaving the notification and headset keys dead with
+  /// no way to recover.
   void _publish() {
     notifyListeners();
+    if (_stateChanges.isClosed) return;
+
     final now = DateTime.now();
-    if (now.difference(_lastPublish) < const Duration(milliseconds: 250)) return;
+    final since = now.difference(_lastPublish);
+    if (since < _publishWindow) {
+      // Already one queued: it will carry whatever the latest state is
+      // when it fires, so a second timer would add nothing.
+      _publishTimer ??= Timer(_publishWindow - since, () {
+        _publishTimer = null;
+        if (_stateChanges.isClosed) return;
+        _lastPublish = DateTime.now();
+        _stateChanges.add(null);
+      });
+      return;
+    }
+
+    _publishTimer?.cancel();
+    _publishTimer = null;
     _lastPublish = now;
-    if (!_stateChanges.isClosed) _stateChanges.add(null);
+    _stateChanges.add(null);
   }
 
+  /// Told which item is loaded, or null when none is, so the app can
+  /// remember what to come back to. Set by the owner.
+  void Function(String? id)? onCurrentChanged;
+
   /// Loads [item] and starts playing from its remembered position.
-  Future<void> playItem(QueueItem item, {bool resume = true}) async {
+  ///
+  /// [autoPlay] false loads and seeks without starting. That is how a
+  /// restored session comes back: the item is ready where it was left,
+  /// but reopening the app does not start making noise by itself.
+  Future<void> playItem(
+    QueueItem item, {
+    bool resume = true,
+    bool autoPlay = true,
+  }) async {
     final path = item.filePath;
     if (path == null || !await File(path).exists()) {
       DebugLogger.log(_tag, 'refusing to play ${item.title}: no file');
@@ -124,6 +176,7 @@ class PlayerService extends ChangeNotifier {
     _videoVisible = item.mode == PlaybackMode.video;
     _position = Duration.zero;
     _duration = Duration.zero;
+    onCurrentChanged?.call(item.id);
     notifyListeners();
 
     await player.open(Media(path), play: false);
@@ -133,8 +186,11 @@ class PlayerService extends ChangeNotifier {
     final start = item.positionSeconds;
     if (resume && start > 2) {
       await player.seek(Duration(seconds: start));
+      // open() reports zero until it has decoded, and a restored item
+      // never plays, so nothing else would correct the scrubber.
+      _position = Duration(seconds: start);
     }
-    await player.play();
+    if (autoPlay) await player.play();
     _publish();
   }
 
@@ -175,6 +231,11 @@ class PlayerService extends ChangeNotifier {
         ? Duration.zero
         : (_duration > Duration.zero && to > _duration ? _duration : to);
     await player.seek(clamped);
+    // The one place position moves in a way the session cannot predict,
+    // so tell it rather than leave the notification counting on from
+    // where the track used to be.
+    _position = clamped;
+    _publish();
   }
 
   Future<void> skip(Duration by) => seek(_position + by);
@@ -310,6 +371,7 @@ class PlayerService extends ChangeNotifier {
   Future<void> forget(String id) async {
     if (_current?.id != id) return;
     _current = null;
+    onCurrentChanged?.call(null);
     await player.stop();
     _releaseWakelock();
     _publish();
@@ -320,6 +382,7 @@ class PlayerService extends ChangeNotifier {
     for (final sub in _subs) {
       unawaited(sub.cancel());
     }
+    _publishTimer?.cancel();
     unawaited(_stateChanges.close());
     unawaited(WakelockPlus.disable().catchError((Object _) {}));
     unawaited(player.dispose());
