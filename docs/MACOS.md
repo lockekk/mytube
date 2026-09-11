@@ -6,21 +6,43 @@ what to do first.
 
 ## State as of the last Linux session
 
+Branch **`0911`** is where the current work is; `main` holds only the
+initial commit. Check out `0911`.
+
 | Area | Status |
 | --- | --- |
 | Dart analyze (`--fatal-infos`) | clean |
-| Unit tests | 13/13 pass |
-| Linux release build + launch | verified running |
+| Unit tests | 29/29 pass |
+| Linux release build + run | verified |
+| Linux `.deb` / AppImage | built and verified (15 MB / 19 MB) |
 | Android APK build | verified, 66 MB, arm64-v8a only |
 | APK signing | verified with `apksigner` |
-| yt-dlp arguments + output parsing | verified against a real download |
-| **Android app at runtime** | **never run — no device was connected** |
+| yt-dlp arguments + output parsing | verified against real downloads |
+| yt-dlp self-update | verified — installed 2026.08.19 over a stale copy |
+| **Android app at runtime** | **closes instantly on launch — unresolved** |
 | **macOS build** | **never compiled — no Mac was available** |
-| GitHub Actions | written, never executed |
-| Git | remote set, branch `main`, **0 commits** |
+| GitHub Actions | written, first run only just triggered |
 
-The two bold rows are the real unknowns. Everything else has been
-exercised.
+### The open bug
+
+On an Android 17 device the app disappears the moment it is opened. A
+likely cause was found and fixed but **never confirmed**: the yt-dlp
+bridge caught `Exception` on its background paths, while
+`YoutubeDL.init()` can throw `Error` subclasses such as
+`UnsatisfiedLinkError` — uncaught on an executor thread, that kills the
+process. Every background path now catches `Throwable`.
+
+Startup failures are no longer silent: `main()` runs in a guarded zone
+and renders `lib/ui/startup_failure.dart` with the exception and stack
+trace, and `MainActivity` guards the bridge registration, which runs
+before any Dart. So the next launch either works, or says why.
+
+Ruled out already, do not re-investigate: 16 KB page alignment (every
+bundled library is `2**14` or better, checked with `objdump -p`), and
+the merged manifest, which is correct.
+
+Nothing about this bug is macOS-specific — the whole Android bridge is
+irrelevant on desktop, which uses the child-process backend instead.
 
 ## First time on this Mac
 
@@ -62,6 +84,25 @@ likely macOS failures are environmental rather than logical:
 2. Paste a link into the queue and confirm it downloads and plays.
 3. Confirm merged output works — that needs ffmpeg. Without it the app
    silently falls back to a lower-quality single stream.
+
+## Behaviour that arrived after this doc was first written
+
+- **yt-dlp updates itself.** Checked at startup against the newest
+  release (cached to one lookup a day) and installed automatically
+  unless switched off in Settings. On desktop the managed copy goes in
+  `<app support>/tools/` and takes priority over `PATH`, so your
+  Homebrew yt-dlp is shadowed, never overwritten. This matters: a stale
+  yt-dlp is the usual cause of a download dying partway with HTTP 403.
+- **The layout is responsive, not per-platform.** Player and queue sit
+  side by side once the window is at least 720 logical px wide,
+  stacked below that. A desktop window gets the side-by-side layout;
+  narrow it and it stacks, which is the same code path a phone uses in
+  portrait. Fullscreen is a *mode* of the player, not a route.
+- **Fullscreen fills the app window, not the display.** There is no
+  window_manager dependency, so it hides the app bar and queue rather
+  than making the OS window fullscreen. If a real macOS fullscreen is
+  wanted, that is the package to add.
+- **The sleep timer is mobile-only** and hidden on desktop.
 
 ## macOS-specific things already done
 
@@ -124,6 +165,7 @@ Linux build. See [RELEASING.md](RELEASING.md).
 
 ```
 lib/
+  main.dart                       guarded startup; shows failures, never dies silently
   models/queue_item.dart          queue entry, modes, persistence shape
   services/
     core/app_services.dart        boots and wires everything
@@ -132,10 +174,16 @@ lib/
       ytdlp_backend.dart          the interface both platforms implement
       ytdlp_process_backend.dart  desktop: spawns the yt-dlp binary
       ytdlp_android_backend.dart  Android: talks to the Kotlin bridge
+      ytdlp_status.dart           version check + self-update
+      ytdlp_release.dart          newest release lookup, cached daily
       desktop_tools.dart          finds/installs yt-dlp and ffmpeg
     playback/player_service.dart  media_kit wrapper, wakelock, auto-advance
+    playback/sleep_timer.dart     countdown, end-of-item, end-of-queue
     storage/storage_service.dart  where media lives, sizing, cache clearing
-  ui/                             home (queue), player, settings
+  ui/
+    home/home_page.dart           responsive layout, fullscreen, lock
+    player/player_pane.dart       the player; fullscreen is a mode, not a route
+    startup_failure.dart          the "could not start" screen
 android/app/src/main/kotlin/com/mytube/app/
   YtdlpPlugin.kt                  runs yt-dlp in-process via JNI
 ```
@@ -175,3 +223,12 @@ Recorded so they are not rediscovered:
 - youtubedl-android ships its Python and ffmpeg payloads as zips named
   `*.so`. They are listed in `keepDebugSymbols` so the NDK strip step
   leaves them alone.
+- On the Kotlin side, catch `Throwable`, not `Exception`. The bridge
+  loads native libraries, so `Error` subclasses are realistic, and an
+  uncaught one on a background thread terminates the process rather
+  than surfacing anywhere.
+- Do not wrap a `const` widget in a `ListenableBuilder` and expect it to
+  rebuild. A const instance is canonicalized, so the builder returns an
+  identical widget, Flutter's diffing short-circuits, and the subtree
+  never updates. This silently broke the mini-player. Widgets here
+  subscribe to their own notifiers instead of trusting the caller.
