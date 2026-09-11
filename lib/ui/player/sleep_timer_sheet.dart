@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
 import '../../services/core/app_services.dart';
+import '../../services/core/settings_service.dart';
 import '../../services/playback/player_service.dart';
 import '../../services/playback/sleep_timer.dart';
 import '../theme/app_theme.dart';
@@ -65,8 +66,6 @@ Future<void> showSleepTimerSheet(BuildContext context) {
 class _SleepTimerSheet extends StatelessWidget {
   const _SleepTimerSheet();
 
-  static const _presets = [15, 30, 45, 60, 90];
-
   @override
   Widget build(BuildContext context) {
     final services = ServicesScope.of(context);
@@ -104,25 +103,49 @@ class _SleepTimerSheet extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
 
-                Text('After a while',
-                    style: theme.textTheme.labelMedium
-                        ?.copyWith(color: scheme.onSurfaceVariant)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                Row(
                   children: [
-                    for (final minutes in _presets)
-                      ChoiceChip(
-                        label: Text('$minutes min'),
-                        selected: false,
-                        onSelected: (_) {
-                          timer.startDuration(Duration(minutes: minutes));
-                          services.settings.setSleepTimerMinutes(minutes);
-                          Navigator.of(context).pop();
-                        },
-                      ),
+                    Text('After a while',
+                        style: theme.textTheme.labelMedium
+                            ?.copyWith(color: scheme.onSurfaceVariant)),
+                    const SizedBox(width: 6),
+                    Text('· hold to change',
+                        style: theme.textTheme.labelSmall
+                            ?.copyWith(color: scheme.onSurfaceVariant)),
                   ],
+                ),
+                const SizedBox(height: 8),
+                // Rebuilt when a preset is edited, which the timer and
+                // player notifiers above know nothing about.
+                ListenableBuilder(
+                  listenable: services.settings,
+                  builder: (context, _) {
+                    final presets = services.settings.sleepTimerPresets;
+                    return Row(
+                      children: [
+                        for (var i = 0; i < presets.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 8),
+                          Expanded(
+                            child: _PresetBlock(
+                              minutes: presets[i],
+                              onTap: () {
+                                timer.startDuration(
+                                    Duration(minutes: presets[i]));
+                                services.settings
+                                    .setSleepTimerMinutes(presets[i]);
+                                Navigator.of(context).pop();
+                              },
+                              onLongPress: () => _editPreset(
+                                context,
+                                index: i,
+                                current: presets[i],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    );
+                  },
                 ),
                 const SizedBox(height: 16),
 
@@ -190,6 +213,21 @@ class _SleepTimerSheet extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// Long-press editor for one preset. Keeps the sheet open: changing a
+  /// preset is housekeeping, not a decision to go to sleep.
+  static Future<void> _editPreset(
+    BuildContext context, {
+    required int index,
+    required int current,
+  }) async {
+    final settings = ServicesScope.of(context).settings;
+    final chosen = await showDialog<int>(
+      context: context,
+      builder: (_) => _PresetEditor(minutes: current),
+    );
+    if (chosen != null) await settings.setSleepTimerPreset(index, chosen);
   }
 
   static String _status(SleepTimer timer, PlayerService player) {
@@ -265,6 +303,138 @@ class _BoundaryOption extends StatelessWidget {
           ? Icon(LucideIcons.check, size: 18, color: scheme.primary)
           : null,
       onTap: enabled ? onTap : null,
+    );
+  }
+}
+
+/// One tappable duration. Tap starts it; a long press edits it.
+class _PresetBlock extends StatelessWidget {
+  const _PresetBlock({
+    required this.minutes,
+    required this.onTap,
+    required this.onLongPress,
+  });
+
+  final int minutes;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Material(
+      color: scheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '$minutes',
+                style: theme.textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              Text(
+                'min',
+                style: theme.textTheme.labelSmall
+                    ?.copyWith(color: scheme.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Picks a new duration for one preset, in five-minute steps.
+///
+/// A slider rather than a text field: every value it can produce is
+/// valid, so there is nothing to reject and no keyboard to dismiss.
+class _PresetEditor extends StatefulWidget {
+  const _PresetEditor({required this.minutes});
+
+  final int minutes;
+
+  @override
+  State<_PresetEditor> createState() => _PresetEditorState();
+}
+
+class _PresetEditorState extends State<_PresetEditor> {
+  static const _min = SettingsService.minSleepPreset;
+  static const _max = SettingsService.maxSleepPreset;
+
+  late int _minutes = widget.minutes;
+
+  void _nudge(int by) =>
+      setState(() => _minutes = (_minutes + by).clamp(_min, _max));
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return AlertDialog(
+      title: const Text('Edit this duration'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '$_minutes min',
+            style: theme.textTheme.headlineSmall
+                ?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          // The slider steps a minute at a time over an eighty-nine
+          // minute range, which is a few pixels a step — fine for
+          // getting close, hopeless for landing on one exact minute.
+          // The buttons are how you land on it.
+          Row(
+            children: [
+              IconButton(
+                tooltip: 'One minute less',
+                onPressed: _minutes > _min ? () => _nudge(-1) : null,
+                icon: const Icon(LucideIcons.minus, size: 18),
+              ),
+              Expanded(
+                child: Slider(
+                  value: _minutes.toDouble(),
+                  min: _min.toDouble(),
+                  max: _max.toDouble(),
+                  divisions: _max - _min,
+                  label: '$_minutes min',
+                  onChanged: (value) =>
+                      setState(() => _minutes = value.round()),
+                ),
+              ),
+              IconButton(
+                tooltip: 'One minute more',
+                onPressed: _minutes < _max ? () => _nudge(1) : null,
+                icon: const Icon(LucideIcons.plus, size: 18),
+              ),
+            ],
+          ),
+          Text(
+            '$_min to $_max minutes',
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_minutes),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }

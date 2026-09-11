@@ -67,7 +67,7 @@ class _SettingsPageState extends State<SettingsPage> {
         await _services.ytdlp.refresh(force: true);
         final status = _services.ytdlp.value;
         if (!status.available) return status.problem ?? 'yt-dlp is unavailable.';
-        return status.outdated
+        return status.needsUpdate
             ? 'Update available: ${status.latest}.'
             : 'yt-dlp is up to date.';
       });
@@ -180,6 +180,15 @@ class _SettingsPageState extends State<SettingsPage> {
               onChanged: settings.setAutoPlayNext,
               title: const Text('Play the next item automatically'),
             ),
+            SwitchListTile(
+              value: settings.resumeLastPlayed,
+              onChanged: (value) => settings.setResumeLastPlayed(value),
+              title: const Text('Pick up where you left off'),
+              subtitle: const Text(
+                'Reopens on the last item you played, at the position it '
+                'reached. It waits for you rather than starting itself.',
+              ),
+            ),
             ListTile(
               title: const Text('Default mode for shared links'),
               subtitle: Text(
@@ -278,7 +287,7 @@ class _YtdlpTile extends StatelessWidget {
 
     final (IconData icon, Color colour) = switch (status) {
       YtdlpStatus(available: false) => (LucideIcons.alertCircle, scheme.error),
-      YtdlpStatus(outdated: true) => (LucideIcons.download, scheme.tertiary),
+      YtdlpStatus(needsUpdate: true) => (LucideIcons.download, scheme.tertiary),
       _ => (LucideIcons.checkCircle, scheme.tertiary),
     };
 
@@ -294,7 +303,7 @@ class _YtdlpTile extends StatelessWidget {
           // Updating is the useful action when there is something newer,
           // or when yt-dlp is missing entirely. Otherwise the only thing
           // left to offer is re-checking.
-          : (status.outdated || !status.available)
+          : (status.needsUpdate || !status.available)
               ? FilledButton(
                   onPressed: onUpdate,
                   child: Text(status.available ? 'Update' : 'Install'),
@@ -310,6 +319,13 @@ class _YtdlpTile extends StatelessWidget {
     final installed = status.installed ?? 'unknown version';
     if (status.outdated) {
       return '$installed — ${status.latest} is available';
+    }
+    // Never pair an unknown version with "up to date": the app has not
+    // checked anything, it simply has nothing to compare.
+    if (status.versionUnknown) {
+      return status.latest == null
+          ? installed
+          : '$installed — ${status.latest} can be installed';
     }
     return status.latest == null ? installed : '$installed (up to date)';
   }

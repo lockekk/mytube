@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -19,7 +21,6 @@ class PlayerPane extends StatelessWidget {
     required this.expand,
     required this.fullscreen,
     required this.onToggleFullscreen,
-    required this.onToggleLock,
   });
 
   /// Let the video grow to fill the space it is given, rather than
@@ -30,7 +31,6 @@ class PlayerPane extends StatelessWidget {
 
   final bool fullscreen;
   final VoidCallback onToggleFullscreen;
-  final VoidCallback onToggleLock;
 
   @override
   Widget build(BuildContext context) {
@@ -49,11 +49,7 @@ class PlayerPane extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
 
     final surface = player.videoVisible
-        ? _VideoSurface(
-            services: services,
-            expand: expand,
-            onTap: onToggleFullscreen,
-          )
+        ? _VideoSurface(services: services, expand: expand)
         : _AudioHeader(item: item, expand: expand);
 
     final controls = Column(
@@ -64,7 +60,6 @@ class PlayerPane extends StatelessWidget {
           services: services,
           fullscreen: fullscreen,
           onToggleFullscreen: onToggleFullscreen,
-          onToggleLock: onToggleLock,
         ),
       ],
     );
@@ -85,36 +80,141 @@ class PlayerPane extends StatelessWidget {
   }
 }
 
-class _VideoSurface extends StatelessWidget {
-  const _VideoSurface({
-    required this.services,
-    required this.expand,
-    required this.onTap,
-  });
+/// The picture, and the gestures on it.
+///
+/// Follows what every video app on the phone already does: a single tap
+/// plays or pauses, a double tap on the left or right half steps back or
+/// forward. Fullscreen is deliberately *not* on tap any more — it has
+/// its own button in the transport, and on tap it meant every attempt
+/// to pause resized the screen instead.
+class _VideoSurface extends StatefulWidget {
+  const _VideoSurface({required this.services, required this.expand});
 
   final AppServices services;
   final bool expand;
-  final VoidCallback onTap;
+
+  @override
+  State<_VideoSurface> createState() => _VideoSurfaceState();
+}
+
+class _VideoSurfaceState extends State<_VideoSurface> {
+  /// How far a double tap moves, matching the transport's own buttons.
+  static const _step = Duration(seconds: 10);
+
+  /// Where the double tap landed. Only `onDoubleTapDown` carries a
+  /// position, so it is held for `onDoubleTap` to read.
+  Offset? _tapAt;
+
+  /// Which side to flash, and the timer that clears it. Double-tapping
+  /// a quiet or still moment otherwise looks like nothing happened.
+  bool? _flashForward;
+  Timer? _flashTimer;
+
+  @override
+  void dispose() {
+    _flashTimer?.cancel();
+    super.dispose();
+  }
+
+  void _handleDoubleTap(double width) {
+    final at = _tapAt;
+    if (at == null) return;
+    final forward = at.dx >= width / 2;
+    widget.services.player.skip(forward ? _step : -_step);
+
+    setState(() => _flashForward = forward);
+    _flashTimer?.cancel();
+    _flashTimer = Timer(const Duration(milliseconds: 450), () {
+      if (mounted) setState(() => _flashForward = null);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final video = Video(
-      controller: services.player.videoController,
+      controller: widget.services.player.videoController,
       controls: NoVideoControls,
     );
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        color: Colors.black,
-        width: double.infinity,
-        child: expand
-            ? video
-            // Stacked above a queue: a fixed 16:9 box, capped so a tall
-            // window cannot push the queue out of sight.
-            : ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 320),
-                child: AspectRatio(aspectRatio: 16 / 9, child: video),
+
+    return LayoutBuilder(
+      builder: (context, constraints) => GestureDetector(
+        // Opaque so the letterboxing either side of the picture takes
+        // taps too, rather than only the picture itself.
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.services.player.togglePlayPause,
+        onDoubleTapDown: (details) => _tapAt = details.localPosition,
+        onDoubleTap: () => _handleDoubleTap(constraints.maxWidth),
+        child: Container(
+          color: Colors.black,
+          width: double.infinity,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              if (widget.expand)
+                video
+              else
+                // Stacked above a queue: a fixed 16:9 box, capped so a
+                // tall window cannot push the queue out of sight.
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 320),
+                  child: AspectRatio(aspectRatio: 16 / 9, child: video),
+                ),
+              if (_flashForward != null)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Align(
+                      alignment: _flashForward!
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                      child: _SeekFlash(forward: _flashForward!, step: _step),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The marker that appears on the side a double tap landed on.
+class _SeekFlash extends StatelessWidget {
+  const _SeekFlash({required this.forward, required this.step});
+
+  final bool forward;
+  final Duration step;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 28),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.55),
+          shape: BoxShape.circle,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                forward ? LucideIcons.chevronsRight : LucideIcons.chevronsLeft,
+                size: 22,
+                color: Colors.white,
               ),
+              Text(
+                '${step.inSeconds}s',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -261,15 +361,18 @@ class _Transport extends StatelessWidget {
     required this.services,
     required this.fullscreen,
     required this.onToggleFullscreen,
-    required this.onToggleLock,
   });
 
   final AppServices services;
   final bool fullscreen;
   final VoidCallback onToggleFullscreen;
-  final VoidCallback onToggleLock;
 
   static const _rates = [0.75, 1.0, 1.25, 1.5, 2.0];
+
+  /// Width reserved on each side of the transport. Both flanks get it
+  /// whether or not they have anything in them, which is what keeps the
+  /// play button on the centre line.
+  static const _flank = 74.0;
 
   @override
   Widget build(BuildContext context) {
@@ -278,24 +381,40 @@ class _Transport extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final canShowVideo = item != null && !item.audioOnlyFile;
 
+    // Equal spacers only centre the transport when what flanks it is
+    // the same width, and it was not: one button on the left against
+    // fullscreen plus the speed menu on the right, which pushed play
+    // left of centre. Both flanks are now pinned to the same width, so
+    // the play button lands on the true middle of the pane — and it
+    // stays a single Row, so nothing can overlap the way a Stack did
+    // at phone width.
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 2, 4, 6),
       child: Row(
         children: [
           // Parking the app for listening with the screen off is a
           // transport-level action, so it sits with the transport.
-          if (canShowVideo)
-            IconButton(
-              tooltip: player.videoVisible ? 'Listen only' : 'Show video',
-              visualDensity: VisualDensity.compact,
-              onPressed: () => player.setVideoVisible(!player.videoVisible),
-              icon: Icon(
-                player.videoVisible ? LucideIcons.music : LucideIcons.video,
-                size: 17,
-              ),
-            )
-          else
-            const SizedBox(width: 40),
+          SizedBox(
+            width: _flank,
+            child: canShowVideo
+                ? Align(
+                    alignment: Alignment.centerLeft,
+                    child: IconButton(
+                      tooltip:
+                          player.videoVisible ? 'Listen only' : 'Show video',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () =>
+                          player.setVideoVisible(!player.videoVisible),
+                      icon: Icon(
+                        player.videoVisible
+                            ? LucideIcons.music
+                            : LucideIcons.video,
+                        size: 17,
+                      ),
+                    ),
+                  )
+                : null,
+          ),
           const Spacer(),
           IconButton(
             tooltip: 'Previous',
@@ -316,10 +435,14 @@ class _Transport extends StatelessWidget {
             icon: Icon(player.playing ? LucideIcons.pause : LucideIcons.play),
           ),
           IconButton(
-            tooltip: 'Forward 30s',
+            tooltip: 'Forward 10s',
             visualDensity: VisualDensity.compact,
-            onPressed: () => player.skip(const Duration(seconds: 30)),
-            icon: const Icon(Icons.forward_30, size: 22),
+            // Matches the back step. The podcast convention pairs a
+            // short step back with a long one forward to clear ad
+            // breaks; there are none here, so the two are the same
+            // size and the control behaves the same in both hands.
+            onPressed: () => player.skip(const Duration(seconds: 10)),
+            icon: const Icon(Icons.forward_10, size: 22),
           ),
           IconButton(
             tooltip: 'Next',
@@ -328,41 +451,39 @@ class _Transport extends StatelessWidget {
             icon: const Icon(LucideIcons.skipForward, size: 18),
           ),
           const Spacer(),
-          // Normally the lock lives in the app bar beside Sleep. There
-          // is no app bar in fullscreen, so it falls back to here
-          // rather than becoming unreachable exactly where it is most
-          // wanted.
-          if (fullscreen)
-            IconButton(
-              tooltip: 'Lock the controls',
-              visualDensity: VisualDensity.compact,
-              onPressed: onToggleLock,
-              icon: const Icon(LucideIcons.lock, size: 16),
-            ),
-          IconButton(
-            tooltip: fullscreen ? 'Leave fullscreen' : 'Fullscreen',
-            visualDensity: VisualDensity.compact,
-            onPressed: onToggleFullscreen,
-            icon: Icon(
-              fullscreen ? LucideIcons.minimize : LucideIcons.maximize,
-              size: 16,
-            ),
-          ),
-          PopupMenuButton<double>(
-            tooltip: 'Playback speed',
-            initialValue: player.rate,
-            onSelected: player.setRate,
-            itemBuilder: (context) => [
-              for (final rate in _rates)
-                PopupMenuItem(value: rate, child: Text('${rate}x')),
-            ],
-            child: SizedBox(
-              width: 38,
-              child: Text(
-                '${player.rate}x',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-              ),
+          SizedBox(
+            width: _flank,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                IconButton(
+                  tooltip: fullscreen ? 'Leave fullscreen' : 'Fullscreen',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onToggleFullscreen,
+                  icon: Icon(
+                    fullscreen ? LucideIcons.minimize : LucideIcons.maximize,
+                    size: 16,
+                  ),
+                ),
+                PopupMenuButton<double>(
+                  tooltip: 'Playback speed',
+                  initialValue: player.rate,
+                  onSelected: player.setRate,
+                  itemBuilder: (context) => [
+                    for (final rate in _rates)
+                      PopupMenuItem(value: rate, child: Text('${rate}x')),
+                  ],
+                  child: SizedBox(
+                    width: 34,
+                    child: Text(
+                      '${player.rate}x',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          fontSize: 12, color: scheme.onSurfaceVariant),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],

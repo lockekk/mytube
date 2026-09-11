@@ -12,6 +12,7 @@ import '../player/sleep_timer_sheet.dart';
 import '../settings/settings_page.dart';
 import '../theme/app_theme.dart';
 import 'queue_tile.dart';
+import 'split_view.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -233,16 +234,25 @@ class _HomePageState extends State<HomePage> {
                     builder: (context, _) {
                       final label =
                           sleepTimerLabel(services.sleepTimer, services.player);
+                      // Idle, the moon says everything the word did, so
+                      // it goes alone. Running, the countdown stays —
+                      // how long is left is the one thing the icon
+                      // cannot tell you.
+                      if (label == null) {
+                        return IconButton(
+                          tooltip: 'Sleep timer',
+                          onPressed: () => showSleepTimerSheet(context),
+                          icon: const Icon(LucideIcons.moon, size: 17),
+                        );
+                      }
                       return TextButton.icon(
                         onPressed: () => showSleepTimerSheet(context),
                         icon: Icon(
                           LucideIcons.moon,
                           size: 17,
-                          color: label != null
-                              ? Theme.of(context).colorScheme.primary
-                              : null,
+                          color: Theme.of(context).colorScheme.primary,
                         ),
-                        label: Text(label ?? 'Sleep'),
+                        label: Text(label),
                       );
                     },
                   ),
@@ -325,31 +335,61 @@ class _HomePageState extends State<HomePage> {
         expand: expand,
         fullscreen: _fullscreen,
         onToggleFullscreen: _toggleFullscreen,
-        onToggleLock: _toggleLock,
       );
 
   /// Player left, queue right.
-  Widget _buildWide(AppServices services) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(flex: 3, child: _buildPlayer(expand: true)),
-        VerticalDivider(
-          width: 1,
-          color: Theme.of(context).colorScheme.outlineVariant,
-        ),
-        Expanded(flex: 2, child: _buildQueueColumn(services)),
-      ],
-    );
-  }
+  Widget _buildWide(AppServices services) => _buildSplit(
+        services,
+        axis: Axis.horizontal,
+        ratio: () => services.settings.splitSideBySide,
+        onRatio: services.settings.setSplitSideBySide,
+        reset: () => services.settings.setSplitSideBySide(0.6),
+      );
 
   /// Player on top, queue underneath.
-  Widget _buildNarrow(AppServices services) {
-    return Column(
-      children: [
-        _buildPlayer(expand: false),
-        Expanded(child: _buildQueueColumn(services)),
-      ],
+  Widget _buildNarrow(AppServices services) => _buildSplit(
+        services,
+        axis: Axis.vertical,
+        ratio: () => services.settings.splitStacked,
+        onRatio: services.settings.setSplitStacked,
+        reset: () => services.settings.setSplitStacked(0.5),
+      );
+
+  /// The two panes and the handle between them.
+  ///
+  /// Watches the player as well as the settings: with nothing playing
+  /// there is no player pane, and a divider above an empty box would be
+  /// a handle for resizing nothing — so the queue takes the lot until
+  /// something plays.
+  /// [ratio] is a getter, not a value: read as a value here it would be
+  /// captured before the [ListenableBuilder] below ever runs, so the
+  /// rebuild that a drag triggers would keep re-rendering the old split
+  /// and the handle would look stuck.
+  Widget _buildSplit(
+    AppServices services, {
+    required Axis axis,
+    required double Function() ratio,
+    required ValueChanged<double> onRatio,
+    required VoidCallback reset,
+  }) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([services.player, services.settings]),
+      builder: (context, _) {
+        final queue = _buildQueueColumn(services);
+        if (services.player.current == null) return queue;
+        return SplitView(
+          axis: axis,
+          ratio: ratio(),
+          onRatioChanged: onRatio,
+          onDragEnd: services.settings.commitSplit,
+          onReset: () {
+            reset();
+            services.settings.commitSplit();
+          },
+          first: _buildPlayer(expand: true),
+          second: queue,
+        );
+      },
     );
   }
 

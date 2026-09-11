@@ -202,12 +202,6 @@ class _Subtitle extends StatelessWidget {
       if (item.fileSizeBytes != null)
         StorageService.formatBytes(item.fileSizeBytes!),
     ];
-    // A part-watched item is worth calling out, since tapping resumes it.
-    if (item.positionSeconds > 2 &&
-        (item.durationSeconds == null ||
-            item.positionSeconds < item.durationSeconds! - 5)) {
-      parts.add('resume ${_duration(item.positionSeconds)}');
-    }
     return parts.join(' · ');
   }
 

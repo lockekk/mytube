@@ -40,6 +40,22 @@ class AppServices {
 
   MyTubeAudioHandler? _audioHandler;
   ShareIntake? _shareIntake;
+  /// Writes anything still owed whenever the app leaves the foreground.
+  ///
+  /// This is the only reliable moment to do it on Android: a
+  /// backgrounded process is killed without further warning, and a
+  /// debounced save that has not fired by then is simply lost.
+  ///
+  /// Not held in a field — the listener registers itself with the
+  /// binding, which keeps it alive for as long as the app runs, and
+  /// these services are never torn down before it.
+  void _watchLifecycle() {
+    AppLifecycleListener(
+      onInactive: () => unawaited(queue.flush()),
+      onPause: () => unawaited(queue.flush()),
+      onDetach: () => unawaited(queue.flush()),
+    );
+  }
 
   static Future<AppServices> boot() async {
     final settings = SettingsService.instance;
@@ -73,7 +89,9 @@ class AppServices {
     // has actually stopped.
     player
       ..stopAtItemEnd = (() => services.sleepTimer.stopAtItemEnd)
-      ..onPlaybackEnded = services.sleepTimer.onPlaybackEnded;
+      ..onPlaybackEnded = services.sleepTimer.onPlaybackEnded
+      ..onCurrentChanged =
+          ((id) => unawaited(settings.setLastPlayedId(id)));
 
     settings.addListener(() {
       player.keepScreenOnForVideo = settings.keepScreenOnForVideo;
@@ -91,8 +109,32 @@ class AppServices {
     ));
 
     await queue.load();
+    await services._restoreLastPlayed();
     await services._startShareIntake();
+    services._watchLifecycle();
     return services;
+  }
+
+  /// Puts back whatever was playing when the app was last closed,
+  /// loaded and seeked but paused.
+  ///
+  /// Runs after [queue.load] because the item has to exist to be found,
+  /// and failures are swallowed: not restoring costs the user a tap,
+  /// while throwing here would cost them the app.
+  Future<void> _restoreLastPlayed() async {
+    if (!settings.resumeLastPlayed) return;
+    final id = settings.lastPlayedId;
+    if (id == null) return;
+    try {
+      final item = queue.items.firstWhere(
+        (i) => i.id == id && i.isPlayable,
+        orElse: () => throw StateError('gone'),
+      );
+      await player.playItem(item, autoPlay: false);
+    } catch (e) {
+      // Removed since, or its file was cleared from storage.
+      DebugLogger.log('AppServices', 'nothing to restore for $id: $e');
+    }
   }
 
   /// Android only: registers the media session that keeps playback alive
@@ -106,6 +148,10 @@ class AppServices {
         config: const AudioServiceConfig(
           androidNotificationChannelId: 'com.mytube.app.playback',
           androidNotificationChannelName: 'Playback',
+          // Not the launcher icon, which is audio_service's default:
+          // Android keeps only a small icon's alpha, and the launcher
+          // icon is a solid square, so the shade drew a blank block.
+          androidNotificationIcon: 'drawable/ic_stat_mytube',
           // Keeps the service in the foreground while playing, which is
           // what stops Android freezing the process on screen-off.
           androidNotificationOngoing: true,
