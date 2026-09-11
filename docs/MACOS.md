@@ -1,48 +1,62 @@
 # Picking this up on macOS
 
-A handoff note for continuing MyTube on a Mac. Everything so far was
-built and tested on Linux; this file says what is done, what is not, and
-what to do first.
+A handoff note for continuing MyTube on a Mac. It began as a Linux →
+macOS handover; a Mac session has since happened, so what follows is the
+state after it.
 
-## State as of the last Linux session
+## State
 
-Branch **`0911`** is where the current work is; `main` holds only the
-initial commit. Check out `0911`.
+`main` and `0911` are the same commit and both are pushed. Either is
+fine to work from.
 
 | Area | Status |
 | --- | --- |
 | Dart analyze (`--fatal-infos`) | clean |
-| Unit tests | 29/29 pass |
+| Unit tests | 34/34 pass |
 | Linux release build + run | verified |
 | Linux `.deb` / AppImage | built and verified (15 MB / 19 MB) |
 | Android APK build | verified, 66 MB, arm64-v8a only |
 | APK signing | verified with `apksigner` |
 | yt-dlp arguments + output parsing | verified against real downloads |
-| yt-dlp self-update | verified — installed 2026.08.19 over a stale copy |
-| **Android app at runtime** | **closes instantly on launch — unresolved** |
-| **macOS build** | **never compiled — no Mac was available** |
+| yt-dlp self-update, desktop | verified — installed 2026.08.19 over a stale copy |
+| yt-dlp self-update, Android | verified on device, after the fix below |
+| Android app at runtime | verified on a Pixel 9 (Android 17) |
+| Android downloads + playback | verified end to end, share sheet included |
+| **macOS build** | **still never compiled** |
+| **Release signing key on this Mac** | **absent — builds here are debug-signed** |
 | GitHub Actions | written, first run only just triggered |
 
-### The open bug
+### The launch crash, and what was hiding behind it
 
-On an Android 17 device the app disappears the moment it is opened. A
-likely cause was found and fixed but **never confirmed**: the yt-dlp
-bridge caught `Exception` on its background paths, while
-`YoutubeDL.init()` can throw `Error` subclasses such as
-`UnsatisfiedLinkError` — uncaught on an executor thread, that kills the
-process. Every background path now catches `Throwable`.
+**Resolved.** The app no longer dies on launch; confirmed on a Pixel 9
+running Android 17, the same profile that used to close instantly. The
+`Throwable` fix in the bridge was the right one — it just had never been
+run on hardware. Startup failures are also no longer silent: `main()`
+runs in a guarded zone and renders `lib/ui/startup_failure.dart` with
+the exception and stack trace, and `MainActivity` guards the bridge
+registration, which runs before any Dart.
 
-Startup failures are no longer silent: `main()` runs in a guarded zone
-and renders `lib/ui/startup_failure.dart` with the exception and stack
-trace, and `MainActivity` guards the bridge registration, which runs
-before any Dart. So the next launch either works, or says why.
+Surviving the launch exposed a second failure the crash had been
+masking, worth recording because it cannot show up as a build failure
+and cost most of a session to find. R8 shrinks and obfuscates release
+builds, and youtubedl-android ships no consumer rules, so nothing
+protected what it reaches only by reflection. Commons Compress registers
+its `ZipExtraField` implementations from a static initialiser by calling
+`newInstance()`; R8 saw no direct instantiation, stripped the no-arg
+constructors, and the registration threw *"class ... is not a concrete
+class"* out of `YoutubeDL.init()`. The app started and every download
+path was dead. `android/app/proguard-rules.pro` is what keeps it alive.
+
+The same blindness applies to resources: `res/raw/keep.xml` exists
+because audio_service resolves the notification icon by name at runtime,
+which the resource shrinker cannot see.
 
 Ruled out already, do not re-investigate: 16 KB page alignment (every
 bundled library is `2**14` or better, checked with `objdump -p`), and
 the merged manifest, which is correct.
 
-Nothing about this bug is macOS-specific — the whole Android bridge is
-irrelevant on desktop, which uses the child-process backend instead.
+Nothing here is macOS-specific — the whole Android bridge is irrelevant
+on desktop, which uses the child-process backend instead.
 
 ## First time on this Mac
 
@@ -93,6 +107,14 @@ likely macOS failures are environmental rather than logical:
   `<app support>/tools/` and takes priority over `PATH`, so your
   Homebrew yt-dlp is shadowed, never overwritten. This matters: a stale
   yt-dlp is the usual cause of a download dying partway with HTTP 403.
+
+  On Android this never once ran until it was fixed. The installed
+  version there is not read from yt-dlp — youtubedl-android records one
+  only after installing an update of its own, so the copy bundled in the
+  APK reads back as null, and a version comparison cannot call null old.
+  Unknown counted as current, so no update ran, so no version was ever
+  recorded. `YtdlpStatus.needsUpdate` breaks that loop; `isOutdated`
+  stays a plain version comparison.
 - **The layout is responsive, not per-platform.** Player and queue sit
   side by side once the window is at least 720 logical px wide,
   stacked below that. A desktop window gets the side-by-side layout;
@@ -178,14 +200,19 @@ lib/
       ytdlp_release.dart          newest release lookup, cached daily
       desktop_tools.dart          finds/installs yt-dlp and ffmpeg
     playback/player_service.dart  media_kit wrapper, wakelock, auto-advance
+    playback/mytube_audio_handler.dart  the Android media session
     playback/sleep_timer.dart     countdown, end-of-item, end-of-queue
     storage/storage_service.dart  where media lives, sizing, cache clearing
   ui/
     home/home_page.dart           responsive layout, fullscreen, lock
+    home/split_view.dart          the draggable divider, both orientations
     player/player_pane.dart       the player; fullscreen is a mode, not a route
     startup_failure.dart          the "could not start" screen
 android/app/src/main/kotlin/com/mytube/app/
   YtdlpPlugin.kt                  runs yt-dlp in-process via JNI
+android/app/
+  proguard-rules.pro              keeps what R8 cannot see being used
+  src/main/res/raw/keep.xml       same, for the notification icon resource
 ```
 
 The one structural thing to understand: **yt-dlp runs two completely

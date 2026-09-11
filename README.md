@@ -14,8 +14,10 @@ Runs on **Android**, **Linux** and **macOS**.
   "open with" list for YouTube links.
 - **Real downloads.** Videos are fetched with yt-dlp, so you get the
   best video and audio streams available, merged into one file that
-  plays without a network connection. MyTube keeps yt-dlp updated by
-  itself, which is what keeps downloads working as YouTube changes.
+  plays without a network connection. Settings offers 720p or 360p
+  instead when a smaller file matters more than the picture. MyTube
+  keeps yt-dlp updated by itself, which is what keeps downloads working
+  as YouTube changes.
 - **Video or audio.** Every item has a mode. Video keeps the picture;
   audio downloads just the sound, which is roughly a tenth of the size
   and perfect for talks, podcasts and music.
@@ -23,11 +25,14 @@ Runs on **Android**, **Linux** and **macOS**.
   playback keeps going, with controls on the lock screen and in the
   notification shade. In video mode MyTube holds the screen awake so it
   doesn't dim on you mid-watch.
-- **Sleep timer.** Set 15 to 90 minutes and playback stops when it runs
-  out. You can add ten more minutes without restarting the countdown.
+- **Sleep timer.** Four durations to pick from, and playback stops when
+  the time runs out. Hold one to change it — anything from 1 to 90
+  minutes, and it stays that way. You can add ten more minutes without
+  restarting the countdown.
 - **Manage the queue.** Drag items into the order you want, switch any
   item between video and audio, retry the ones that failed, and remove
-  what you're done with.
+  what you're done with. Drag the divider between the player and the
+  queue to give either one more room.
 - **Reclaim space.** See exactly how much the downloads are using, clear
   leftovers from cancelled downloads, or delete everything at once — the
   queue survives, so anything you delete can be fetched again later.
@@ -35,24 +40,25 @@ Runs on **Android**, **Linux** and **macOS**.
 ## Using it
 
 **Add something.** Share a video to MyTube from YouTube, or paste its
-link into the box at the top of the queue. Downloads run one at a time,
-in queue order, so the first thing you added is playable soonest.
+link into the box at the top of the queue. New items go to the top and
+downloads run one at a time from there, so the thing you just shared is
+the one being fetched.
 
-**Play it.** Tap any finished item. Tap the strip at the bottom of the
-queue to get back to what's playing. Part-watched items pick up where
-you left off.
+**Play it.** Tap any finished item; the player sits above the queue.
+Part-watched items pick up where you left off, and reopening the app
+comes back to the last thing you played, paused where it was.
 
-**Listen instead of watch.** Tap the video icon on a queue row to switch
-that item to audio. If it hasn't downloaded yet, MyTube fetches audio
-only. If you already have the video, "Listen only" in the player turns
-the picture off without downloading anything again — that also stops the
-video decoder, so it stops costing you battery.
+**Listen instead of watch.** Pick **Listen only** from a queue row's
+menu to switch that item to audio. If it hasn't downloaded yet, MyTube
+fetches audio only. If you already have the video, the same control in
+the player turns the picture off without downloading anything again —
+that also stops the video decoder, so it stops costing you battery.
 
 Switching an audio-only item back to video does need a fresh download,
 since the video was never fetched. MyTube says so before it starts.
 
-**Set a sleep timer.** Tap **Sleep** in the top bar, pick a duration, and
-playback stops when it expires.
+**Set a sleep timer.** Tap the moon in the top bar, pick a duration, and
+playback stops when it expires. Hold a duration to change what it is.
 
 **Free up space.** Settings → Storage shows what the downloads are using.
 *Clear leftovers* removes files nothing in the queue points at.
