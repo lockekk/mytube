@@ -1,13 +1,22 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
 import '../../models/queue_item.dart';
 import '../../services/core/app_services.dart';
+import '../../services/ytdlp/ytdlp_backend.dart';
 import '../../services/storage/storage_service.dart';
 import '../../services/ytdlp/ytdlp_status.dart';
 import '../theme/app_theme.dart';
+
+/// Segmented buttons default to a 48dp tap target with wide padding,
+/// which turns a two-icon toggle into something the size of a button
+/// bar. This trims it to sit inside a list row without dominating it.
+const _segmentedStyle = ButtonStyle(
+  visualDensity: VisualDensity.compact,
+  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 10)),
+  minimumSize: WidgetStatePropertyAll(Size(0, 32)),
+);
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -85,11 +94,7 @@ class _SettingsPageState extends State<SettingsPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Delete all downloads?'),
-        content: const Text(
-          'Every downloaded file is removed. The queue itself is kept, '
-          'and its entries go back to waiting so they can be fetched '
-          'again.',
-        ),
+        content: const Text('The queue is kept; files can be fetched again.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -145,60 +150,55 @@ class _SettingsPageState extends State<SettingsPage> {
                 onCheck: _checkYtdlp,
               ),
             ),
-            SwitchListTile(
+            const ListTile(title: Text('Download quality')),
+            // Full width under the title rather than squeezed in as a
+            // trailing control: three choices do not fit beside a label,
+            // and the resolution names them better than any icon can.
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                  AppTheme.gutter, 0, AppTheme.gutter, 8),
+              child: SegmentedButton<DownloadQuality>(
+                showSelectedIcon: false,
+                style: _segmentedStyle,
+                segments: [
+                  for (final quality in DownloadQuality.values)
+                    ButtonSegment(
+                      value: quality,
+                      label: Text(quality.label),
+                    ),
+                ],
+                selected: {settings.downloadQuality},
+                onSelectionChanged: (s) =>
+                    settings.setDownloadQuality(s.first),
+              ),
+            ),
+            _SettingSwitch(
               value: settings.autoUpdateYtdlp,
               onChanged: settings.setAutoUpdateYtdlp,
-              title: const Text('Keep yt-dlp up to date'),
-              subtitle: const Text(
-                'Checks at startup and installs a newer yt-dlp when one '
-                'exists. YouTube changes often, and a stale yt-dlp is the '
-                'usual reason a download fails.',
-              ),
+              title: 'Keep yt-dlp up to date',
             ),
-            if (!Platform.isAndroid)
-              const Padding(
-                padding: EdgeInsets.fromLTRB(AppTheme.gutter, 0, AppTheme.gutter, 12),
-                child: Text(
-                  'Merging the best video and audio streams needs ffmpeg '
-                  'on PATH. Without it, downloads fall back to the best '
-                  'single pre-merged file.',
-                  style: TextStyle(fontSize: 12),
-                ),
-              ),
 
             const _SectionHeader('Playback'),
-            SwitchListTile(
+            _SettingSwitch(
               value: settings.keepScreenOnForVideo,
               onChanged: settings.setKeepScreenOnForVideo,
-              title: const Text('Keep the screen on for video'),
-              subtitle: const Text(
-                'Audio-only playback always lets the screen sleep.',
-              ),
+              title: 'Keep the screen on for video',
             ),
-            SwitchListTile(
+            _SettingSwitch(
               value: settings.autoPlayNext,
               onChanged: settings.setAutoPlayNext,
-              title: const Text('Play the next item automatically'),
+              title: 'Play the next item automatically',
             ),
-            SwitchListTile(
+            _SettingSwitch(
               value: settings.resumeLastPlayed,
-              onChanged: (value) => settings.setResumeLastPlayed(value),
-              title: const Text('Pick up where you left off'),
-              subtitle: const Text(
-                'Reopens on the last item you played, at the position it '
-                'reached. It waits for you rather than starting itself.',
-              ),
+              onChanged: settings.setResumeLastPlayed,
+              title: 'Remember playback position',
             ),
             ListTile(
               title: const Text('Default mode for shared links'),
-              subtitle: Text(
-                settings.defaultMode == PlaybackMode.audio
-                    ? 'Audio only — smaller downloads'
-                    : 'Video',
-              ),
               trailing: SegmentedButton<PlaybackMode>(
                 showSelectedIcon: false,
-                style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                style: _segmentedStyle,
                 segments: const [
                   ButtonSegment(
                     value: PlaybackMode.video,
@@ -232,12 +232,9 @@ class _SettingsPageState extends State<SettingsPage> {
             ListTile(
               leading: const Icon(LucideIcons.folderOpen, size: 18),
               title: const Text('Clear leftovers'),
-              subtitle: Text(
-                _orphanBytes == null
-                    ? '—'
-                    : '${StorageService.formatBytes(_orphanBytes!)} in files '
-                        'no queue entry points at',
-              ),
+              subtitle: Text(_orphanBytes == null
+                  ? '—'
+                  : StorageService.formatBytes(_orphanBytes!)),
               trailing: TextButton(
                 onPressed: _busy ? null : _clearOrphans,
                 child: const Text('Clear'),
@@ -250,7 +247,6 @@ class _SettingsPageState extends State<SettingsPage> {
                 color: Theme.of(context).colorScheme.error,
               ),
               title: const Text('Delete all downloads'),
-              subtitle: const Text('Keeps the queue; re-downloads on demand.'),
               trailing: TextButton(
                 onPressed: _busy ? null : _clearAll,
                 child: Text(
@@ -347,6 +343,41 @@ class _SectionHeader extends StatelessWidget {
               fontWeight: FontWeight.w700,
               color: Theme.of(context).colorScheme.primary,
             ),
+      ),
+    );
+  }
+}
+
+
+/// A settings row with a switch.
+///
+/// Material 3's Switch is a 52x32 track with a thumb to match, which
+/// reads as heavy once several stack up in one list. Scaled down it
+/// still looks like the platform control without dominating the row.
+class _SettingSwitch extends StatelessWidget {
+  const _SettingSwitch({
+    required this.value,
+    required this.onChanged,
+    required this.title,
+  });
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      title: Text(title),
+      // The whole row toggles, as SwitchListTile did.
+      onTap: () => onChanged(!value),
+      trailing: Transform.scale(
+        scale: 0.8,
+        child: Switch(
+          value: value,
+          onChanged: onChanged,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
       ),
     );
   }

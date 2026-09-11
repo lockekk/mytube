@@ -92,14 +92,13 @@ class QueueTile extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              _ModeSelector(item: item, onSelect: onSelectMode),
               const SizedBox(width: 4),
               _Menu(
                 item: item,
                 onRemove: onRemove,
                 onRetry: onRetry,
                 onPlay: onPlay,
+                onSelectMode: onSelectMode,
               ),
             ],
           ),
@@ -224,106 +223,7 @@ class _Subtitle extends StatelessWidget {
   }
 }
 
-/// Video and audio side by side, with the item's mode marked.
-///
-/// An earlier version showed one icon for the current mode and flipped
-/// it on tap, which read as "this is video" and "make this audio" at the
-/// same time. Two icons say which mode is active and what each tap does
-/// without the reader having to guess which meaning is intended.
-class _ModeSelector extends StatelessWidget {
-  const _ModeSelector({required this.item, required this.onSelect});
-
-  final QueueItem item;
-  final void Function(PlaybackMode) onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
-        borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
-      ),
-      padding: const EdgeInsets.all(3),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        // A gap, not a shared edge: two filled rectangles touching read
-        // as one control rather than two choices.
-        spacing: 4,
-        children: [
-          _ModeChip(
-            icon: LucideIcons.video,
-            label: 'video',
-            selected: item.mode == PlaybackMode.video,
-            // Going back to video on an audio-only file means fetching
-            // the video stream that was never downloaded.
-            warnsRefetch: item.needsRefetchFor(PlaybackMode.video),
-            playable: item.isPlayable,
-            onTap: () => onSelect(PlaybackMode.video),
-          ),
-          _ModeChip(
-            icon: LucideIcons.music,
-            label: 'audio',
-            selected: item.mode == PlaybackMode.audio,
-            warnsRefetch: false,
-            playable: item.isPlayable,
-            onTap: () => onSelect(PlaybackMode.audio),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ModeChip extends StatelessWidget {
-  const _ModeChip({
-    required this.icon,
-    required this.label,
-    required this.selected,
-    required this.warnsRefetch,
-    required this.playable,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final bool warnsRefetch;
-  final bool playable;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Tooltip(
-      message: _tooltip(),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppTheme.radiusSmall - 2),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-          decoration: BoxDecoration(
-            color: selected ? scheme.primary : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppTheme.radiusSmall - 2),
-          ),
-          child: Icon(
-            icon,
-            size: 16,
-            color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
-          ),
-        ),
-      ),
-    );
-  }
-
-  String _tooltip() {
-    if (warnsRefetch) return 'Switch to $label (re-downloads)';
-    if (selected) return playable ? 'Play ($label)' : 'Will download as $label';
-    return playable ? 'Play as $label' : 'Download as $label';
-  }
-}
-
-enum _MenuAction { play, retry, details, remove }
+enum _MenuAction { play, mode, retry, details, remove }
 
 class _Menu extends StatelessWidget {
   const _Menu({
@@ -331,9 +231,11 @@ class _Menu extends StatelessWidget {
     required this.onRemove,
     required this.onRetry,
     required this.onPlay,
+    required this.onSelectMode,
   });
 
   final QueueItem item;
+  final void Function(PlaybackMode) onSelectMode;
   final VoidCallback onRemove;
   final VoidCallback onRetry;
   final VoidCallback onPlay;
@@ -347,6 +249,10 @@ class _Menu extends StatelessWidget {
         switch (action) {
           case _MenuAction.play:
             onPlay();
+          case _MenuAction.mode:
+            onSelectMode(item.mode == PlaybackMode.video
+                ? PlaybackMode.audio
+                : PlaybackMode.video);
           case _MenuAction.retry:
             onRetry();
           case _MenuAction.details:
@@ -366,6 +272,32 @@ class _Menu extends StatelessWidget {
               title: Text('Play'),
             ),
           ),
+        // The transport's own button only reaches whatever is playing;
+        // this sets the mode of any row, which is what decides the
+        // streams a download that has not started yet will fetch.
+        PopupMenuItem(
+          value: _MenuAction.mode,
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(
+              item.mode == PlaybackMode.video
+                  ? LucideIcons.music
+                  : LucideIcons.video,
+              size: 16,
+            ),
+            title: Text(
+              item.mode == PlaybackMode.video ? 'Listen only' : 'Play as video',
+            ),
+            subtitle: item.needsRefetchFor(item.mode == PlaybackMode.video
+                    ? PlaybackMode.audio
+                    : PlaybackMode.video)
+                // The video stream was never fetched for an audio-only
+                // file, so going back means downloading it again.
+                ? const Text('Downloads again')
+                : null,
+          ),
+        ),
         if (item.state == ItemState.failed) ...[
           const PopupMenuItem(
             value: _MenuAction.retry,
