@@ -187,7 +187,10 @@ class DownloadManager extends ChangeNotifier {
         ..state = ItemState.queued;
     }
     notifyListeners();
-    _scheduleSave();
+    // Written straight away rather than debounced: this is a deliberate
+    // choice by the user, it happens rarely, and it is exactly the kind
+    // of change that must survive the app being closed right after.
+    await save();
     if (refetch) unawaited(_pump());
   }
 
@@ -336,14 +339,34 @@ class DownloadManager extends ChangeNotifier {
 
   /// Writes are debounced because progress ticks arrive several times a
   /// second and the queue file is not worth rewriting that often.
+  /// True while a debounced save is still owed, so [flush] knows
+  /// whether there is anything to write.
+  bool _dirty = false;
+
   void _scheduleSave() {
+    _dirty = true;
     _saveDebounce?.cancel();
     _saveDebounce = Timer(const Duration(milliseconds: 400), () {
       unawaited(save());
     });
   }
 
+  /// Writes a pending save now instead of waiting out the debounce.
+  ///
+  /// Android kills a backgrounded process whenever it likes, and the
+  /// debounce is longer than the gap between the last tap and the app
+  /// going away — so without this, the final change of a session is the
+  /// one that gets lost. That is how a mode switch, or the position a
+  /// long item reached, could vanish on reopen.
+  Future<void> flush() async {
+    _saveDebounce?.cancel();
+    _saveDebounce = null;
+    if (!_dirty) return;
+    await save();
+  }
+
   Future<void> save() async {
+    _dirty = false;
     try {
       final file = await StorageService.instance.queueFile();
       await file.writeAsString(
@@ -351,12 +374,16 @@ class DownloadManager extends ChangeNotifier {
       );
     } catch (e, s) {
       DebugLogger.error(_tag, e, s);
+      // Unwritten, so still owed — a later flush should try again.
+      _dirty = true;
     }
   }
 
   @override
   void dispose() {
-    _saveDebounce?.cancel();
+    // Cancelling the debounce alone would throw away a save that is
+    // still owed, so write it first.
+    unawaited(flush());
     super.dispose();
   }
 }
