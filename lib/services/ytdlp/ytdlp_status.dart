@@ -31,6 +31,24 @@ class YtdlpStatus {
   bool get outdated =>
       YtdlpRelease.isOutdated(installed: installed, latest: latest);
 
+  /// True when yt-dlp runs but the app has never installed a copy of
+  /// its own, so there is no version to compare.
+  ///
+  /// Android is where this happens: youtubedl-android reports a version
+  /// only after it has installed an update itself, so the copy bundled
+  /// in the APK reads back as null.
+  bool get versionUnknown => available && installed == null;
+
+  /// True when installing the newest release is worth doing.
+  ///
+  /// An unknown version counts, which is the whole point: [outdated] is
+  /// a version comparison and cannot call null old, so treating unknown
+  /// as current is self-perpetuating — no update ever runs, so no
+  /// version is ever recorded, so it stays unknown, and the app quietly
+  /// stops keeping up with YouTube. Downloads then start failing with
+  /// 403s that an update would have prevented.
+  bool get needsUpdate => outdated || (versionUnknown && latest != null);
+
   YtdlpStatus copyWith({
     String? installed,
     String? latest,
@@ -103,7 +121,7 @@ class YtdlpStatusService extends ValueNotifier<YtdlpStatus> {
   /// starting, and the queue still runs with whatever yt-dlp is present.
   Future<void> refreshAndMaybeUpdate({required bool autoUpdate}) async {
     await refresh();
-    if (!autoUpdate || !value.available || !value.outdated) return;
+    if (!autoUpdate || !value.available || !value.needsUpdate) return;
     DebugLogger.log(_tag, 'auto-updating ${value.installed} -> ${value.latest}');
     try {
       await update();
