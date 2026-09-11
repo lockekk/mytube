@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,13 +7,33 @@ import 'package:media_kit/media_kit.dart';
 import 'services/core/app_services.dart';
 import 'services/core/debug_logger.dart';
 import 'ui/app.dart';
+import 'ui/startup_failure.dart';
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  _initMediaKit();
+  // Anything thrown before runApp would otherwise kill the process with
+  // no UI at all — the app just disappears, which tells the user
+  // nothing and leaves no trace without a cable and logcat. Every
+  // startup failure is caught and shown on screen instead.
+  runZonedGuarded(() async {
+    WidgetsFlutterBinding.ensureInitialized();
 
-  final services = await AppServices.boot();
-  runApp(MyTubeApp(services: services));
+    FlutterError.onError = (details) {
+      FlutterError.presentError(details);
+      DebugLogger.error('flutter', details.exception, details.stack);
+    };
+
+    _initMediaKit();
+
+    try {
+      final services = await AppServices.boot();
+      runApp(MyTubeApp(services: services));
+    } catch (e, s) {
+      DebugLogger.error('startup', e, s);
+      runApp(StartupFailureApp(error: e, stack: s));
+    }
+  }, (error, stack) {
+    DebugLogger.error('uncaught', error, stack);
+  });
 }
 
 /// Loads libmpv. Must run before any Player is constructed.

@@ -98,7 +98,7 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
         // not happen on the main thread. Kicking it off at construction
         // means the runtime is usually warm by the time the user queues
         // anything.
-        executor.execute { ensureInitialized() }
+        submit { ensureInitialized() }
     }
 
     fun dispose() {
@@ -122,10 +122,31 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
             Log.e(TAG, "failed to initialize yt-dlp", e)
             initError = e.message ?: "initialization failed"
             false
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // Throwable, not Exception: init() loads native libraries
+            // and unpacks a Python runtime, so UnsatisfiedLinkError and
+            // friends are real possibilities — and they are Errors, so
+            // `catch (e: Exception)` lets them through. Uncaught on a
+            // background thread, that kills the process, which looks to
+            // the user like the app closing the instant it opens.
             Log.e(TAG, "failed to initialize yt-dlp", e)
-            initError = e.message ?: "initialization failed"
+            initError = e.message ?: e.toString()
             false
+        }
+    }
+
+    /**
+     * Runs [body] on the worker, guaranteeing nothing escapes the
+     * thread. An uncaught Throwable on a plain executor reaches the
+     * default handler and terminates the app.
+     */
+    private fun submit(body: () -> Unit) {
+        executor.execute {
+            try {
+                body()
+            } catch (e: Throwable) {
+                Log.e(TAG, "background task failed", e)
+            }
         }
     }
 
@@ -133,17 +154,17 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
         @Suppress("UNCHECKED_CAST")
         val map = args as? Map<String, Any?> ?: emptyMap()
         when (method) {
-            "isAvailable" -> executor.execute {
+            "isAvailable" -> submit {
                 val ok = ensureInitialized()
                 main.post { result.success(ok) }
             }
 
-            "version" -> executor.execute {
+            "version" -> submit {
                 val version = if (ensureInitialized()) YoutubeDL.getInstance().version(context) else null
                 main.post { result.success(version) }
             }
 
-            "update" -> executor.execute { runUpdate(result) }
+            "update" -> submit { runUpdate(result) }
 
             "download" -> {
                 val id = map["id"] as? String
@@ -154,7 +175,7 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
                     return
                 }
                 val audioOnly = map["audioOnly"] as? Boolean ?: false
-                executor.execute { runDownload(id, url, directory, audioOnly, result) }
+                submit { runDownload(id, url, directory, audioOnly, result) }
             }
 
             // Cancellation must not wait behind the running download on
@@ -166,7 +187,7 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
                 } else {
                     val stopped = try {
                         YoutubeDL.getInstance().destroyProcessById(id)
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
                         Log.w(TAG, "cancel failed for $id", e)
                         false
                     }
@@ -192,9 +213,9 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
                 else -> "Update finished."
             }
             main.post { result.success(message) }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.e(TAG, "update failed", e)
-            main.post { result.error("update_failed", e.message ?: "update failed", null) }
+            main.post { result.error("update_failed", e.message ?: e.toString(), null) }
         }
     }
 
@@ -251,8 +272,8 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
             main.post { result.error("cancelled", "Download cancelled", null) }
         } catch (e: InterruptedException) {
             main.post { result.error("cancelled", "Download cancelled", null) }
-        } catch (e: Exception) {
-            val detail = e.message ?: "yt-dlp failed"
+        } catch (e: Throwable) {
+            val detail = e.message ?: e.toString()
             val code = if (UPGRADE_HINTS.any { detail.lowercase().contains(it) }) {
                 "upgrade_suggested"
             } else {
