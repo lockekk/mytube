@@ -1,0 +1,127 @@
+# MyTube
+
+Share a video from YouTube, and MyTube downloads it and plays it back
+offline — with the screen off if you want, and a sleep timer so it stops
+on its own.
+
+Runs on **Android**, **Linux** and **macOS**.
+
+## What it does
+
+- **Share to queue.** Hit Share in the YouTube app and pick MyTube. The
+  link goes straight into the queue and starts downloading. You can also
+  paste a link into the box at the top, and MyTube appears in Android's
+  "open with" list for YouTube links.
+- **Real downloads.** Videos are fetched with yt-dlp, so you get the
+  best video and audio streams available, merged into one file that
+  plays without a network connection. MyTube keeps yt-dlp updated by
+  itself, which is what keeps downloads working as YouTube changes.
+- **Video or audio.** Every item has a mode. Video keeps the picture;
+  audio downloads just the sound, which is roughly a tenth of the size
+  and perfect for talks, podcasts and music.
+- **Play with the screen off.** In audio mode the screen can sleep and
+  playback keeps going, with controls on the lock screen and in the
+  notification shade. In video mode MyTube holds the screen awake so it
+  doesn't dim on you mid-watch.
+- **Sleep timer.** Set 15 to 90 minutes and playback stops when it runs
+  out. You can add ten more minutes without restarting the countdown.
+- **Manage the queue.** Drag items into the order you want, switch any
+  item between video and audio, retry the ones that failed, and remove
+  what you're done with.
+- **Reclaim space.** See exactly how much the downloads are using, clear
+  leftovers from cancelled downloads, or delete everything at once — the
+  queue survives, so anything you delete can be fetched again later.
+
+## Using it
+
+**Add something.** Share a video to MyTube from YouTube, or paste its
+link into the box at the top of the queue. Downloads run one at a time,
+in queue order, so the first thing you added is playable soonest.
+
+**Play it.** Tap any finished item. Tap the strip at the bottom of the
+queue to get back to what's playing. Part-watched items pick up where
+you left off.
+
+**Listen instead of watch.** Tap the video icon on a queue row to switch
+that item to audio. If it hasn't downloaded yet, MyTube fetches audio
+only. If you already have the video, "Listen only" in the player turns
+the picture off without downloading anything again — that also stops the
+video decoder, so it stops costing you battery.
+
+Switching an audio-only item back to video does need a fresh download,
+since the video was never fetched. MyTube says so before it starts.
+
+**Set a sleep timer.** Tap **Sleep** in the top bar, pick a duration, and
+playback stops when it expires.
+
+**Free up space.** Settings → Storage shows what the downloads are using.
+*Clear leftovers* removes files nothing in the queue points at.
+*Delete all downloads* clears the lot and puts every entry back to
+waiting.
+
+## Installing
+
+Grab the APK from the
+[releases page](https://github.com/lockekk/mytube/releases) and open it
+on your phone. Android will ask you to allow installing from outside the
+Play Store.
+
+The APK is built for **arm64** phones, which is every Android phone made
+in roughly the last decade.
+
+MyTube is not on any app store, so it updates by downloading a newer APK
+and installing it over the top. Your queue and downloads are kept.
+
+## Keeping up with YouTube
+
+YouTube changes how it serves video every few weeks, and a yt-dlp that
+has fallen behind is the usual reason a download fails — often partway
+through, with a "403 Forbidden".
+
+MyTube checks for a newer yt-dlp each time it starts and installs one
+when it finds it. **This happens independently of the app**: yt-dlp
+updates itself into MyTube's own storage, so an old copy of MyTube can
+still download from today's YouTube. You do not have to reinstall the
+app to fix a broken download.
+
+Settings → Downloader shows the version in use and whether it is
+current, and has a **Check** button if you want to look right now. You
+can turn the automatic update off there.
+
+If a download still fails, its row shows the actual error; **Show
+error** in the row menu gives the full text, and **Retry** runs it
+again.
+
+## Desktop
+
+The Linux (x64) and macOS (Apple silicon) builds are the same app with
+the same queue. They need `yt-dlp` and `ffmpeg` available — either on your `PATH`, or
+installed by tapping **Install** under Settings → Downloader. Without
+ffmpeg, downloads fall back to the best single pre-merged file, which is
+lower quality than what YouTube actually offers.
+
+## Building it yourself
+
+```bash
+flutter pub get
+./run_task.sh            # lists the tasks
+./run_task.sh linux      # run it
+./run_task.sh apk        # release APK
+```
+
+Artifacts land in `build/outputs/`. Pushes to `main` build the same
+things on CI; pushing a `v*` tag publishes them as a GitHub release.
+
+- [docs/RELEASING.md](docs/RELEASING.md) — signing key setup, cutting a release
+- [docs/MACOS.md](docs/MACOS.md) — picking the project up on a Mac
+
+## Credits
+
+Downloading is done by [yt-dlp](https://github.com/yt-dlp/yt-dlp). On
+Android it runs through
+[youtubedl-android](https://github.com/JunkFood02/youtubedl-android),
+which packages yt-dlp and a Python runtime for the platform. Playback is
+[media_kit](https://github.com/media-kit/media-kit) over libmpv.
+
+Download only what you have the right to, and respect the terms of the
+sites you download from.

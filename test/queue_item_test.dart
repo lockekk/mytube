@@ -1,0 +1,77 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mytube/models/queue_item.dart';
+
+void main() {
+  QueueItem ready({required PlaybackMode mode, required bool audioOnlyFile}) =>
+      QueueItem(
+        id: 'a',
+        url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+        title: 'Me at the zoo',
+        addedAt: DateTime(2026),
+        mode: mode,
+        state: ItemState.ready,
+        filePath: '/tmp/a.mp4',
+        audioOnlyFile: audioOnlyFile,
+      );
+
+  group('needsRefetchFor', () {
+    test('a video file can be listened to without re-downloading', () {
+      final item = ready(mode: PlaybackMode.video, audioOnlyFile: false);
+      expect(item.needsRefetchFor(PlaybackMode.audio), isFalse);
+    });
+
+    test('an audio-only file has no video stream to show', () {
+      final item = ready(mode: PlaybackMode.audio, audioOnlyFile: true);
+      expect(item.needsRefetchFor(PlaybackMode.video), isTrue);
+    });
+
+    test('nothing is re-fetched before the first download finishes', () {
+      final item = QueueItem.fresh('https://youtu.be/jNQXAC9IVRw')
+        ..mode = PlaybackMode.audio;
+      expect(item.needsRefetchFor(PlaybackMode.video), isFalse);
+    });
+  });
+
+  group('serialization', () {
+    test('round-trips every field', () {
+      final item = ready(mode: PlaybackMode.audio, audioOnlyFile: true)
+        ..durationSeconds = 19
+        ..fileSizeBytes = 1234
+        ..positionSeconds = 7
+        ..videoId = 'jNQXAC9IVRw';
+
+      final restored = QueueItem.fromJson(item.toJson());
+
+      expect(restored.id, item.id);
+      expect(restored.url, item.url);
+      expect(restored.title, item.title);
+      expect(restored.videoId, 'jNQXAC9IVRw');
+      expect(restored.mode, PlaybackMode.audio);
+      expect(restored.state, ItemState.ready);
+      expect(restored.audioOnlyFile, isTrue);
+      expect(restored.durationSeconds, 19);
+      expect(restored.fileSizeBytes, 1234);
+      expect(restored.positionSeconds, 7);
+    });
+
+    test('an interrupted download comes back queued, not downloading', () {
+      // The partial file is swept on startup, so "downloading" could
+      // never be resumed as-is.
+      final item = QueueItem.fresh('https://youtu.be/jNQXAC9IVRw')
+        ..state = ItemState.downloading;
+      expect(QueueItem.fromJson(item.toJson()).state, ItemState.queued);
+    });
+
+    test('survives a queue file missing newer fields', () {
+      final restored = QueueItem.fromJson({
+        'id': 'x',
+        'url': 'https://youtu.be/jNQXAC9IVRw',
+        'title': 'Old entry',
+      });
+      expect(restored.mode, PlaybackMode.video);
+      expect(restored.state, ItemState.queued);
+      expect(restored.audioOnlyFile, isFalse);
+      expect(restored.positionSeconds, 0);
+    });
+  });
+}

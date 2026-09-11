@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=MyTube
+GenericName=Offline video queue
+Comment=Queue videos with yt-dlp and play them offline
+Exec=mytube %U
+Icon=com.mytube.app
+Terminal=false
+Categories=AudioVideo;Video;Player;
+Keywords=youtube;video;audio;download;offline;queue;
+StartupWMClass=mytube

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- No com.apple.security.app-sandbox key on purpose.
+	     MyTube runs yt-dlp as a child process from wherever it is
+	     installed (Homebrew, /usr/local, the app's own support dir) and
+	     writes downloads outside any container. The App Sandbox blocks
+	     both, and the sandbox buys nothing here because this app is
+	     distributed directly, never through the Mac App Store. -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+</dict>
+</plist>

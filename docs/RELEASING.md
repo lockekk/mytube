@@ -1,0 +1,116 @@
+# Releasing
+
+Artifacts are published as GitHub releases. There is no app store
+involved, so the signing key is the only thing that makes an update
+installable over an earlier build — set it up once, before the first
+release.
+
+## One-time: the release signing key
+
+Android refuses to install an update signed with a different key than
+the copy already on the device. A CI runner makes a fresh debug keystore
+every run, so an APK built without a stable key can never update an
+installed build — users would have to uninstall, losing their queue.
+
+Create the key once, with:
+
+```bash
+./run_task.sh keystore
+```
+
+That writes the keystore to `$HOME/.secrets/mytube-release-keystore.jks`
+— deliberately **outside** the repo, so it cannot be committed by
+accident — and an `android/key.properties` that points at it:
+
+```properties
+storeFile=$HOME/.secrets/mytube-release-keystore.jks
+```
+
+Gradle expands `$HOME` and `~`, so that one file works unchanged on
+every machine you build from.
+
+**Back up both files, with the password. If you lose them, existing
+installs can never be updated again** — only uninstalled and
+reinstalled, which throws away the queue and the downloads.
+
+## Building from a second machine
+
+Neither file is in git. To build signed APKs from another machine (say
+macOS as well as Linux), copy both across by hand, through something
+private — not the repo:
+
+```bash
+# on the second machine, after cloning
+mkdir -p ~/.secrets
+scp you@first-machine:~/.secrets/mytube-release-keystore.jks ~/.secrets/
+scp you@first-machine:path/to/mytube/android/key.properties android/
+```
+
+`key.properties` needs no edits: `$HOME` resolves to the right place on
+each machine. Both machines then produce APKs that update each other's
+installs, because they share the one key.
+
+Do **not** run `./run_task.sh keystore` on the second machine — that
+would mint a *different* key, and APKs signed with it could not update
+anything installed from the first.
+
+## For CI
+
+Then add four repository secrets under
+*Settings → Secrets and variables → Actions*:
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | `base64 -w0 < ~/.secrets/mytube-release-keystore.jks` |
+| `ANDROID_KEYSTORE_PASSWORD` | the store password |
+| `ANDROID_KEY_ALIAS` | `mytube` |
+| `ANDROID_KEY_PASSWORD` | the key password |
+
+Never commit the keystore or `android/key.properties`; both are ignored
+by git, and CI writes them at build time from these secrets.
+
+## Cutting a release
+
+The artifact filenames carry the version from `pubspec.yaml`, so the tag
+has to agree with it — the workflow checks this and fails the release if
+it doesn't.
+
+```bash
+# 1. bump the version
+vim pubspec.yaml          # e.g. version: 0.2.0+2
+
+# 2. commit it
+git commit -am "chore: release 0.2.0"
+
+# 3. tag and push
+git tag v0.2.0
+git push origin main --tags
+```
+
+`release.yml` then builds the Android APK and the Linux bundle, and
+publishes them to a new GitHub release with generated notes.
+
+Bump the `+N` build number too. Android uses it as `versionCode`, and it
+must increase or the device will refuse the update as a downgrade.
+
+## What runs when
+
+| Workflow | Trigger | Does |
+| --- | --- | --- |
+| `ci.yml` | push / PR to `main` | analyze, test, build the APK and Linux bundle, keep them as run artifacts for 14 days |
+| `release.yml` | push of a `v*` tag | the same builds, signed, attached to a GitHub release |
+
+Both build `--release` only; there is no debug build anywhere in the
+pipeline.
+
+CI tolerates missing signing secrets and warns, so the repo has working
+CI before the key exists. `release.yml` treats them as required and
+fails loudly — publishing an unsignable-as-update APK is worse than not
+publishing.
+
+## Local builds
+
+`./run_task.sh` with no arguments lists every task. `apk`, `linux-build`
+and `macos-build` all write to `build/outputs/` using the same naming as
+CI. A local build with no `android/key.properties` falls back to the
+debug key: fine for testing on your own device, not for handing out.

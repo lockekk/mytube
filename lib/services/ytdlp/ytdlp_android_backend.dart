@@ -1,0 +1,137 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+
+import '../../models/queue_item.dart';
+import '../core/debug_logger.dart';
+import 'ytdlp_backend.dart';
+
+/// Android yt-dlp, running in-process.
+///
+/// Android will not let an app exec a downloaded binary, so there is no
+/// child process to spawn as on desktop. Instead the APK ships a Python
+/// runtime with yt-dlp inside it (youtubedl-android), and the Kotlin side
+/// calls it over JNI on a background thread. This class is the Dart half
+/// of that channel; see `android/app/src/main/kotlin/.../YtdlpPlugin.kt`.
+class YtdlpAndroidBackend implements YtdlpBackend {
+  static const _tag = 'YtdlpAndroid';
+
+  static const _method = MethodChannel('mytube/ytdlp');
+  static const _events = EventChannel('mytube/ytdlp/events');
+
+  /// One broadcast stream shared by every download; each event carries the
+  /// request id it belongs to.
+  Stream<Map<Object?, Object?>>? _eventStream;
+
+  Stream<Map<Object?, Object?>> get _events$ => _eventStream ??= _events
+      .receiveBroadcastStream()
+      .map((e) => (e as Map).cast<Object?, Object?>())
+      .asBroadcastStream();
+
+  var _nextId = 0;
+
+  @override
+  Future<bool> isAvailable() async {
+    try {
+      return await _method.invokeMethod<bool>('isAvailable') ?? false;
+    } on PlatformException catch (e) {
+      DebugLogger.log(_tag, 'isAvailable failed: ${e.message}');
+      return false;
+    }
+  }
+
+  @override
+  Future<String?> unavailableReason() async {
+    if (await isAvailable()) return null;
+    return 'The bundled yt-dlp runtime failed to start.';
+  }
+
+  @override
+  Future<String?> installedVersion() async {
+    try {
+      return await _method.invokeMethod<String>('version');
+    } on PlatformException catch (e) {
+      DebugLogger.log(_tag, 'version failed: ${e.message}');
+      return null;
+    }
+  }
+
+  @override
+  Future<String> update() async {
+    final status = await _method.invokeMethod<String>('update');
+    return status ?? 'Update finished.';
+  }
+
+  @override
+  YtdlpDownload start({
+    required String url,
+    required String directory,
+    required PlaybackMode mode,
+    void Function(YtdlpProgress)? onProgress,
+  }) {
+    final requestId = 'dl-${_nextId++}';
+    final completer = Completer<YtdlpResult>();
+
+    final sub = _events$
+        .where((e) => e['id'] == requestId)
+        .listen((e) {
+      final pct = (e['progress'] as num?)?.toDouble();
+      onProgress?.call(YtdlpProgress(
+        // The native side reports -1 before a total size is known.
+        fraction: (pct == null || pct < 0) ? null : pct / 100,
+        line: e['line'] as String?,
+      ));
+    });
+
+    Future<void> run() async {
+      try {
+        final raw = await _method.invokeMethod<Map<Object?, Object?>>(
+          'download',
+          {
+            'id': requestId,
+            'url': url.trim(),
+            'directory': directory,
+            'audioOnly': mode == PlaybackMode.audio,
+          },
+        );
+        if (raw == null) {
+          throw const YtdlpException('yt-dlp returned no result');
+        }
+        final map = raw.cast<Object?, Object?>();
+        completer.complete(YtdlpResult(
+          filePath: map['filePath'] as String,
+          title: map['title'] as String?,
+          videoId: map['videoId'] as String?,
+          durationSeconds: (map['durationSeconds'] as num?)?.toInt(),
+          fileSizeBytes: (map['fileSizeBytes'] as num?)?.toInt(),
+        ));
+      } on PlatformException catch (e) {
+        if (e.code == 'cancelled') {
+          completer.completeError(const YtdlpCancelled());
+        } else {
+          completer.completeError(YtdlpException(
+            e.message ?? 'yt-dlp failed',
+            upgradeSuggested: e.code == 'upgrade_suggested',
+          ));
+        }
+      } catch (e) {
+        completer.completeError(YtdlpException('$e'));
+      } finally {
+        await sub.cancel();
+      }
+    }
+
+    unawaited(run());
+
+    return YtdlpDownload(
+      done: completer.future,
+      cancel: () async {
+        try {
+          await _method.invokeMethod('cancel', {'id': requestId});
+        } on PlatformException catch (e) {
+          DebugLogger.log(_tag, 'cancel failed: ${e.message}');
+        }
+      },
+    );
+  }
+}

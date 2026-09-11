@@ -1,0 +1,577 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:lucide_icons/lucide_icons.dart';
+
+import '../../models/queue_item.dart';
+import '../../services/core/app_services.dart';
+import '../../services/queue/download_manager.dart';
+import '../player/player_pane.dart';
+import '../player/sleep_timer_sheet.dart';
+import '../settings/settings_page.dart';
+import '../theme/app_theme.dart';
+import 'queue_tile.dart';
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  final _urlController = TextEditingController();
+
+  /// Player fills the window; the queue is hidden.
+  bool _fullscreen = false;
+
+  /// Controls ignore input, so a pocket or a sleeve cannot seek or skip.
+  /// Only the unlock button stays live.
+  bool _locked = false;
+
+  /// The share-feedback notifier, kept so [dispose] can detach without
+  /// touching the widget tree.
+  ValueNotifier<String?>? _feedback;
+
+  /// Null while the backend check is in flight, so the setup banner does
+  /// not flash on every launch before yt-dlp has been located.
+  String? _backendProblem;
+  bool _checkedBackend = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkBackend();
+      // Drain before listening: a share that *launched* the app is
+      // handled during boot, before this page exists, so the message is
+      // already sitting there and no change notification is coming.
+      _drainShareFeedback();
+      // Held directly: dispose() may not look up an InheritedWidget, so
+      // the notifier has to be reachable without the context by then.
+      _feedback = _services.shareFeedback
+        ..addListener(_onShareFeedback);
+    });
+  }
+
+  @override
+  void dispose() {
+    _feedback?.removeListener(_onShareFeedback);
+    _urlController.dispose();
+    if (Platform.isAndroid || Platform.isIOS) {
+      // Otherwise the device is left immersive, or stuck in whatever
+      // orientation the lock pinned.
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+    }
+    super.dispose();
+  }
+
+  AppServices get _services => ServicesScope.of(context);
+
+  Future<void> _checkBackend() async {
+    final reason = await _services.backend.unavailableReason();
+    if (!mounted) return;
+    setState(() {
+      _backendProblem = reason;
+      _checkedBackend = true;
+    });
+  }
+
+  void _onShareFeedback() {
+    // Clearing the notifier from inside its own callback would re-enter
+    // the dispatch it is running in, so the drain waits for the frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _drainShareFeedback());
+  }
+
+  void _drainShareFeedback() {
+    if (!mounted) return;
+    final message = _services.shareFeedback.value;
+    if (message == null) return;
+    _services.shareFeedback.value = null;
+    _toast(message);
+  }
+
+  void _toggleFullscreen() {
+    setState(() => _fullscreen = !_fullscreen);
+    _applySystemUi();
+  }
+
+  void _toggleLock() {
+    setState(() => _locked = !_locked);
+    _applySystemUi();
+  }
+
+  /// Mobile only: fullscreen hides the system bars, and locking pins the
+  /// current orientation so the picture cannot flip while the controls
+  /// are unreachable.
+  void _applySystemUi() {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+    SystemChrome.setEnabledSystemUIMode(
+      _fullscreen ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+    );
+    if (_locked) {
+      final orientation = MediaQuery.of(context).orientation;
+      SystemChrome.setPreferredOrientations(
+        orientation == Orientation.landscape
+            ? const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+            : const [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown],
+      );
+    } else {
+      SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+    }
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _addFromField() async {
+    final text = _urlController.text.trim();
+    if (text.isEmpty) return;
+    final result = await _services.addUrl(text);
+    if (!mounted) return;
+    switch (result.outcome) {
+      case AddOutcome.added:
+        _urlController.clear();
+        _toast('Added to the queue.');
+      case AddOutcome.duplicate:
+        _urlController.clear();
+        _toast('Already in the queue.');
+      case AddOutcome.rejected:
+        _toast('That does not look like a link.');
+    }
+  }
+
+  Future<void> _pasteAndAdd() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim();
+    if (text == null || text.isEmpty) {
+      _toast('Clipboard is empty.');
+      return;
+    }
+    _urlController.text = text;
+    await _addFromField();
+  }
+
+  /// Starts [item]. No navigation: the player pane sits at the top of
+  /// this screen, so playing something is visible where the user
+  /// already is.
+  Future<void> _play(QueueItem item) => _services.player.playItem(item);
+
+  Future<void> _remove(QueueItem item) async {
+    await _services.player.forget(item.id);
+    await _services.queue.remove(item.id);
+  }
+
+  /// Asks for [item] in [mode]: play it that way if it is ready,
+  /// otherwise fetch it that way.
+  Future<void> _selectMode(QueueItem item, PlaybackMode mode) async {
+    final refetches = item.needsRefetchFor(mode);
+    if (item.mode != mode) {
+      await _services.queue.setMode(item.id, mode);
+      if (refetches) {
+        // The file was discarded and the item re-queued, so there is
+        // nothing to play until the download finishes.
+        if (mounted) _toast('Re-downloading as video.');
+        return;
+      }
+    }
+    if (!item.isPlayable) return;
+
+    final player = _services.player;
+    if (player.current?.id == item.id) {
+      // Already loaded: turn the video surface on or off in place. A
+      // reload would restart the decoder and re-seek for no reason.
+      await player.setVideoVisible(mode == PlaybackMode.video);
+      return;
+    }
+    await _play(item);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final services = ServicesScope.of(context);
+
+    return PopScope(
+      // Back leaves fullscreen or unlocks before it leaves the app.
+      canPop: !_fullscreen && !_locked,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        setState(() {
+          if (_locked) {
+            _locked = false;
+          } else {
+            _fullscreen = false;
+          }
+        });
+        _applySystemUi();
+      },
+      child: _buildScaffold(services),
+    );
+  }
+
+  Widget _buildScaffold(AppServices services) {
+    return Scaffold(
+      // Fullscreen means the player owns the window: no app bar, no
+      // queue, nothing but the picture and its controls.
+      appBar: _fullscreen
+          ? null
+          : AppBar(
+              title: const Text('MyTube'),
+              actions: [
+                if (sleepTimerSupported)
+                  ListenableBuilder(
+                    // The boundary modes take their countdown from the
+                    // player, so the label has to follow both.
+                    listenable: Listenable.merge(
+                        [services.sleepTimer, services.player]),
+                    builder: (context, _) {
+                      final label =
+                          sleepTimerLabel(services.sleepTimer, services.player);
+                      return TextButton.icon(
+                        onPressed: () => showSleepTimerSheet(context),
+                        icon: Icon(
+                          LucideIcons.moon,
+                          size: 17,
+                          color: label != null
+                              ? Theme.of(context).colorScheme.primary
+                              : null,
+                        ),
+                        label: Text(label ?? 'Sleep'),
+                      );
+                    },
+                  ),
+                ListenableBuilder(
+                  listenable: services.player,
+                  builder: (context, _) {
+                    // Locking with nothing playing would do nothing.
+                    if (services.player.current == null) {
+                      return const SizedBox.shrink();
+                    }
+                    return IconButton(
+                      tooltip: _locked ? 'Unlock' : 'Lock the controls',
+                      onPressed: _toggleLock,
+                      icon: Icon(
+                        _locked ? LucideIcons.lock : LucideIcons.unlock,
+                        size: 17,
+                        color: _locked
+                            ? Theme.of(context).colorScheme.primary
+                            : null,
+                      ),
+                    );
+                  },
+                ),
+                IconButton(
+                  tooltip: 'Settings',
+                  icon: const Icon(LucideIcons.settings, size: 19),
+                  onPressed: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                          builder: (_) => const SettingsPage()),
+                    );
+                    if (mounted) await _checkBackend();
+                  },
+                ),
+              ],
+            ),
+      body: SafeArea(
+        // Fullscreen deliberately draws under the system bars.
+        top: !_fullscreen,
+        bottom: !_fullscreen,
+        child: Stack(
+          children: [
+            // Locking ignores the whole body — the queue included, since
+            // a stray touch reordering the queue is no better than one
+            // seeking the video.
+            IgnorePointer(
+              ignoring: _locked,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // Side by side once there is room for two columns: a
+                  // desktop window, or a phone turned landscape.
+                  final wide = constraints.maxWidth >= _wideBreakpoint;
+                  return _fullscreen
+                      ? _buildPlayer(expand: true)
+                      : wide
+                          ? _buildWide(services)
+                          : _buildNarrow(services);
+                },
+              ),
+            ),
+            // In fullscreen there is no app bar to unlock from, so the
+            // one live control has to float over the picture.
+            if (_locked && _fullscreen)
+              Positioned(
+                right: 12,
+                bottom: 12,
+                child: _UnlockButton(onPressed: _toggleLock),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Width at which the player and the queue sit side by side. A phone
+  /// in landscape clears it; the same phone in portrait does not.
+  static const _wideBreakpoint = 720.0;
+
+  Widget _buildPlayer({required bool expand}) => PlayerPane(
+        expand: expand,
+        fullscreen: _fullscreen,
+        onToggleFullscreen: _toggleFullscreen,
+        onToggleLock: _toggleLock,
+      );
+
+  /// Player left, queue right.
+  Widget _buildWide(AppServices services) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(flex: 3, child: _buildPlayer(expand: true)),
+        VerticalDivider(
+          width: 1,
+          color: Theme.of(context).colorScheme.outlineVariant,
+        ),
+        Expanded(flex: 2, child: _buildQueueColumn(services)),
+      ],
+    );
+  }
+
+  /// Player on top, queue underneath.
+  Widget _buildNarrow(AppServices services) {
+    return Column(
+      children: [
+        _buildPlayer(expand: false),
+        Expanded(child: _buildQueueColumn(services)),
+      ],
+    );
+  }
+
+  Widget _buildQueueColumn(AppServices services) {
+    return Column(
+      children: [
+        if (_checkedBackend && _backendProblem != null)
+          _SetupBanner(
+            message: _backendProblem!,
+            onOpenSettings: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
+              );
+              if (mounted) await _checkBackend();
+            },
+          ),
+        _AddUrlBar(
+          controller: _urlController,
+          onSubmit: _addFromField,
+          onPaste: _pasteAndAdd,
+        ),
+        Expanded(
+          child: ListenableBuilder(
+            // Both: the rows come from the queue, but which row is
+            // marked as playing comes from the player.
+            listenable: Listenable.merge([services.queue, services.player]),
+            builder: (context, _) => _QueueList(
+              services: services,
+              onPlay: _play,
+              onRemove: _remove,
+              onRetry: (item) => services.queue.retry(item.id),
+              onSelectMode: _selectMode,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _QueueList extends StatelessWidget {
+  const _QueueList({
+    required this.services,
+    required this.onPlay,
+    required this.onRemove,
+    required this.onRetry,
+    required this.onSelectMode,
+  });
+
+  final AppServices services;
+  final void Function(QueueItem) onPlay;
+  final void Function(QueueItem) onRemove;
+  final void Function(QueueItem) onRetry;
+  final void Function(QueueItem, PlaybackMode) onSelectMode;
+
+  @override
+  Widget build(BuildContext context) {
+    final items = services.queue.items;
+    if (items.isEmpty) return const _EmptyState();
+
+    final currentId = services.player.current?.id;
+
+    return ReorderableListView.builder(
+      padding: const EdgeInsets.fromLTRB(
+          AppTheme.gutter, 4, AppTheme.gutter, AppTheme.gutter),
+      itemCount: items.length,
+      onReorder: services.queue.reorder,
+      // The tiles carry their own drag handle, so the platform one would
+      // be a second affordance for the same gesture.
+      buildDefaultDragHandles: false,
+      proxyDecorator: (child, index, animation) => Material(
+        color: Colors.transparent,
+        elevation: 6,
+        borderRadius: BorderRadius.circular(AppTheme.radius),
+        child: child,
+      ),
+      itemBuilder: (context, index) {
+        final item = items[index];
+        return Padding(
+          key: ValueKey(item.id),
+          padding: const EdgeInsets.only(bottom: 8),
+          child: QueueTile(
+            item: item,
+            index: index,
+            isCurrent: item.id == currentId,
+            onPlay: () => onPlay(item),
+            onRemove: () => onRemove(item),
+            onRetry: () => onRetry(item),
+            onSelectMode: (mode) => onSelectMode(item, mode),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _EmptyState extends StatelessWidget {
+  const _EmptyState();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(LucideIcons.listMusic, size: 40, color: scheme.outline),
+            const SizedBox(height: 14),
+            Text(
+              'Nothing queued',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Share a video from YouTube to MyTube, '
+              'or paste a link above.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AddUrlBar extends StatelessWidget {
+  const _AddUrlBar({
+    required this.controller,
+    required this.onSubmit,
+    required this.onPaste,
+  });
+
+  final TextEditingController controller;
+  final VoidCallback onSubmit;
+  final VoidCallback onPaste;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          AppTheme.gutter, 8, AppTheme.gutter, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: controller,
+              onSubmitted: (_) => onSubmit(),
+              textInputAction: TextInputAction.done,
+              autocorrect: false,
+              decoration: const InputDecoration(
+                hintText: 'Paste a video link',
+                prefixIcon: Icon(LucideIcons.plus, size: 17),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          IconButton.filledTonal(
+            tooltip: 'Paste and add',
+            onPressed: onPaste,
+            icon: const Icon(Icons.content_paste, size: 18),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SetupBanner extends StatelessWidget {
+  const _SetupBanner({required this.message, required this.onOpenSettings});
+
+  final String message;
+  final VoidCallback onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      color: scheme.errorContainer,
+      padding: const EdgeInsets.fromLTRB(AppTheme.gutter, 10, 8, 10),
+      child: Row(
+        children: [
+          Icon(LucideIcons.alertCircle, size: 17, color: scheme.onErrorContainer),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: scheme.onErrorContainer),
+            ),
+          ),
+          TextButton(onPressed: onOpenSettings, child: const Text('Fix')),
+        ],
+      ),
+    );
+  }
+}
+
+/// The one control that stays live while the screen is locked.
+class _UnlockButton extends StatelessWidget {
+  const _UnlockButton({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.black54,
+      shape: const CircleBorder(),
+      child: IconButton(
+        tooltip: 'Unlock',
+        onPressed: onPressed,
+        icon: const Icon(LucideIcons.lock, size: 18, color: Colors.white),
+      ),
+    );
+  }
+}

@@ -1,0 +1,45 @@
+# Dart / Flutter
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+**/generated_plugin_registrant.dart
+
+# Machine-local paths and secrets — never committed.
+android/local.properties
+android/key.properties
+**/*.keystore
+**/*.jks
+*.env
+
+# IDE
+.idea/
+.vscode/
+*.iml
+*.iws
+.DS_Store
+
+# Android
+android/.gradle/
+android/app/debug/
+android/app/profile/
+android/app/release/
+android/.cxx/
+
+# macOS / CocoaPods
+macos/Pods/
+macos/Flutter/ephemeral/
+macos/Flutter/GeneratedPluginRegistrant.swift
+
+# Linux
+linux/flutter/ephemeral/
+
+# Packaging scratch dirs (final artifacts go to build/outputs)
+build_appimage/
+build_deb/
+
+# Coverage
+coverage/

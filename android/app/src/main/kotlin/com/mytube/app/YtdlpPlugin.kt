@@ -1,0 +1,345 @@
+package com.mytube.app
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.yausername.ffmpeg.FFmpeg
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLException
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.util.concurrent.Executors
+
+/**
+ * Runs yt-dlp on Android and bridges it to Dart.
+ *
+ * Android will not let an app exec an arbitrary downloaded binary, so the
+ * desktop approach of fetching yt-dlp and spawning it does not carry over.
+ * youtubedl-android instead ships a Python runtime and yt-dlp inside the
+ * APK's native-library directory — the one place the platform does allow
+ * execution — and this class drives it.
+ *
+ * yt-dlp calls block, so every request runs on a background executor and
+ * posts progress back to the main looper, which is the only thread a
+ * Flutter channel may be touched from.
+ */
+class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
+
+    companion object {
+        private const val TAG = "YtdlpPlugin"
+        private const val METHOD_CHANNEL = "mytube/ytdlp"
+        private const val EVENT_CHANNEL = "mytube/ytdlp/events"
+
+        /**
+         * Delimiter-prefixed marker so the metadata `--print` line can be
+         * told apart from the filepath `--print` line and from ordinary
+         * yt-dlp output, without depending on field order.
+         */
+        private const val META_PREFIX = "MYTUBE_META:"
+
+        /** A bare absolute path, which is what `--print filepath` emits. */
+        private val ABSOLUTE_PATH = Regex("""^/.+""")
+        private val DESTINATION = Regex("""^\[download]\s+Destination:\s+(.+)$""")
+        private val MERGER = Regex("""^\[Merger]\s+Merging formats into\s+"(.+)"$""")
+
+        /**
+         * Failure signatures that a newer yt-dlp typically resolves. Kept
+         * narrow so an ordinary private or region-locked video is not
+         * mislabeled as fixable.
+         */
+        private val UPGRADE_HINTS = listOf(
+            "no such option",
+            "ambiguous option",
+            "unable to extract",
+            "requested format is not available",
+            "sign in to confirm",
+            "not a bot",
+            "nsig",
+            "signature extraction failed",
+            "http error 403",
+        )
+    }
+
+    private val methodChannel = MethodChannel(messenger, METHOD_CHANNEL)
+    private val eventChannel = EventChannel(messenger, EVENT_CHANNEL)
+    private val main = Handler(Looper.getMainLooper())
+
+    /**
+     * Single-threaded on purpose: the Dart queue runs one download at a
+     * time, and serialising here means a stray concurrent request queues
+     * rather than competing for bandwidth and CPU on a phone.
+     */
+    private val executor = Executors.newSingleThreadExecutor()
+
+    private var events: EventChannel.EventSink? = null
+
+    @Volatile
+    private var initialized = false
+
+    @Volatile
+    private var initError: String? = null
+
+    init {
+        methodChannel.setMethodCallHandler { call, result -> onMethod(call.method, call.arguments, result) }
+        eventChannel.setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, sink: EventChannel.EventSink?) {
+                events = sink
+            }
+
+            override fun onCancel(arguments: Any?) {
+                events = null
+            }
+        })
+        // Unpacking the Python runtime touches the filesystem, so it must
+        // not happen on the main thread. Kicking it off at construction
+        // means the runtime is usually warm by the time the user queues
+        // anything.
+        executor.execute { ensureInitialized() }
+    }
+
+    fun dispose() {
+        methodChannel.setMethodCallHandler(null)
+        eventChannel.setStreamHandler(null)
+        executor.shutdown()
+    }
+
+    @Synchronized
+    private fun ensureInitialized(): Boolean {
+        if (initialized) return true
+        return try {
+            YoutubeDL.getInstance().init(context)
+            // Without ffmpeg, yt-dlp cannot mux the separate video and
+            // audio streams YouTube serves at its higher resolutions.
+            FFmpeg.getInstance().init(context)
+            initialized = true
+            initError = null
+            true
+        } catch (e: YoutubeDLException) {
+            Log.e(TAG, "failed to initialize yt-dlp", e)
+            initError = e.message ?: "initialization failed"
+            false
+        } catch (e: Exception) {
+            Log.e(TAG, "failed to initialize yt-dlp", e)
+            initError = e.message ?: "initialization failed"
+            false
+        }
+    }
+
+    private fun onMethod(method: String, args: Any?, result: MethodChannel.Result) {
+        @Suppress("UNCHECKED_CAST")
+        val map = args as? Map<String, Any?> ?: emptyMap()
+        when (method) {
+            "isAvailable" -> executor.execute {
+                val ok = ensureInitialized()
+                main.post { result.success(ok) }
+            }
+
+            "version" -> executor.execute {
+                val version = if (ensureInitialized()) YoutubeDL.getInstance().version(context) else null
+                main.post { result.success(version) }
+            }
+
+            "update" -> executor.execute { runUpdate(result) }
+
+            "download" -> {
+                val id = map["id"] as? String
+                val url = map["url"] as? String
+                val directory = map["directory"] as? String
+                if (id == null || url == null || directory == null) {
+                    result.error("bad_args", "id, url and directory are required", null)
+                    return
+                }
+                val audioOnly = map["audioOnly"] as? Boolean ?: false
+                executor.execute { runDownload(id, url, directory, audioOnly, result) }
+            }
+
+            // Cancellation must not wait behind the running download on
+            // the executor — that is the very thing it is trying to stop.
+            "cancel" -> {
+                val id = map["id"] as? String
+                if (id == null) {
+                    result.error("bad_args", "id is required", null)
+                } else {
+                    val stopped = try {
+                        YoutubeDL.getInstance().destroyProcessById(id)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "cancel failed for $id", e)
+                        false
+                    }
+                    result.success(stopped)
+                }
+            }
+
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun runUpdate(result: MethodChannel.Result) {
+        if (!ensureInitialized()) {
+            main.post { result.error("unavailable", initError ?: "yt-dlp is not available", null) }
+            return
+        }
+        try {
+            val status = YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
+            val version = YoutubeDL.getInstance().version(context)
+            val message = when (status) {
+                YoutubeDL.UpdateStatus.DONE -> "Updated yt-dlp to ${version ?: "the latest release"}."
+                YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "yt-dlp is already up to date (${version ?: "unknown"})."
+                else -> "Update finished."
+            }
+            main.post { result.success(message) }
+        } catch (e: Exception) {
+            Log.e(TAG, "update failed", e)
+            main.post { result.error("update_failed", e.message ?: "update failed", null) }
+        }
+    }
+
+    private fun runDownload(
+        id: String,
+        url: String,
+        directory: String,
+        audioOnly: Boolean,
+        result: MethodChannel.Result,
+    ) {
+        if (!ensureInitialized()) {
+            main.post { result.error("unavailable", initError ?: "yt-dlp is not available", null) }
+            return
+        }
+        try {
+            File(directory).mkdirs()
+            val request = buildRequest(url, directory, audioOnly)
+
+            val response = YoutubeDL.getInstance().execute(request, id) { progress, etaSeconds, line ->
+                emit(
+                    mapOf(
+                        "id" to id,
+                        "progress" to progress.toDouble(),
+                        "eta" to etaSeconds,
+                        "line" to line,
+                    )
+                )
+            }
+
+            val parsed = parseOutput(response.out)
+            val file = parsed.filePath?.let { File(it) }
+            if (file == null || !file.exists()) {
+                main.post {
+                    result.error(
+                        "no_output",
+                        "yt-dlp finished but produced no file.\n${response.err.takeLast(500)}",
+                        null,
+                    )
+                }
+                return
+            }
+            main.post {
+                result.success(
+                    mapOf(
+                        "filePath" to file.absolutePath,
+                        "title" to (parsed.title ?: file.nameWithoutExtension),
+                        "videoId" to parsed.videoId,
+                        "durationSeconds" to parsed.durationSeconds,
+                        "fileSizeBytes" to file.length(),
+                    )
+                )
+            }
+        } catch (e: YoutubeDL.CanceledException) {
+            main.post { result.error("cancelled", "Download cancelled", null) }
+        } catch (e: InterruptedException) {
+            main.post { result.error("cancelled", "Download cancelled", null) }
+        } catch (e: Exception) {
+            val detail = e.message ?: "yt-dlp failed"
+            val code = if (UPGRADE_HINTS.any { detail.lowercase().contains(it) }) {
+                "upgrade_suggested"
+            } else {
+                "failed"
+            }
+            Log.e(TAG, "download failed for $url", e)
+            main.post { result.error(code, detail.takeLast(1000), null) }
+        }
+    }
+
+    /**
+     * Mirrors the desktop backend's argument list so both platforms land
+     * on the same file naming, the same stream choices, and the same
+     * printed metadata contract.
+     */
+    private fun buildRequest(url: String, directory: String, audioOnly: Boolean): YoutubeDLRequest {
+        val request = YoutubeDLRequest(url)
+        request.addOption("--no-playlist")
+        request.addOption("--no-warnings")
+        request.addOption("--no-mtime")
+        request.addOption("--print", "after_move:filepath")
+        request.addOption("--print", "before_dl:$META_PREFIX%(id)s\t%(title)s\t%(duration)s")
+        // `--print` implies --simulate and --quiet; both have to be undone
+        // or nothing is downloaded and nothing is printed.
+        request.addOption("--no-simulate")
+        request.addOption("--no-quiet")
+        request.addOption("-o", "$directory/%(title).200B [%(id)s].%(ext)s")
+        if (audioOnly) {
+            request.addOption("-f", "bestaudio/best")
+            request.addOption("-S", "ext:m4a:mp4,acodec:m4a")
+        } else {
+            request.addOption("-f", "bestvideo+bestaudio/best")
+            request.addOption("-S", "ext:mp4:m4a,acodec:m4a")
+            request.addOption("--merge-output-format", "mp4")
+        }
+        return request
+    }
+
+    private data class Parsed(
+        val filePath: String?,
+        val title: String?,
+        val videoId: String?,
+        val durationSeconds: Int?,
+    )
+
+    /**
+     * Pulls the result out of yt-dlp's stdout. The `after_move:filepath`
+     * print is authoritative; the Merger and Destination lines are
+     * fallbacks for versions that print differently.
+     */
+    private fun parseOutput(out: String): Parsed {
+        var printed: String? = null
+        var merger: String? = null
+        var destination: String? = null
+        var meta: String? = null
+
+        for (raw in out.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+
+            val mergerMatch = MERGER.find(line)
+            val destinationMatch = DESTINATION.find(line)
+            when {
+                line.startsWith(META_PREFIX) -> meta = line.removePrefix(META_PREFIX)
+                mergerMatch != null -> merger = mergerMatch.groupValues[1].trim()
+                destinationMatch != null -> destination = destinationMatch.groupValues[1].trim()
+                // Matching the absolute-path shape rather than "not a
+                // bracketed status line" keeps yt-dlp's unbracketed
+                // chatter out of the result.
+                ABSOLUTE_PATH.matches(line) -> printed = line
+            }
+        }
+
+        // yt-dlp renders absent fields as the literal "NA".
+        val fields = meta?.split('\t').orEmpty()
+        fun field(i: Int): String? =
+            fields.getOrNull(i)?.trim()?.takeIf { it.isNotEmpty() && it != "NA" }
+
+        return Parsed(
+            filePath = printed ?: merger ?: destination,
+            videoId = field(0),
+            title = field(1),
+            durationSeconds = field(2)?.toDoubleOrNull()?.toInt(),
+        )
+    }
+
+    private fun emit(event: Map<String, Any?>) {
+        main.post { events?.success(event) }
+    }
+}
