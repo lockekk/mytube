@@ -54,6 +54,13 @@ class AppServices {
       onInactive: () => unawaited(queue.flush()),
       onPause: () => unawaited(queue.flush()),
       onDetach: () => unawaited(queue.flush()),
+      // hide/show, not inactive/resume: these are the activity actually
+      // stopping and starting, which is when Android takes the video
+      // surface away. `inactive` also fires for a pulled-down
+      // notification shade, and dropping the picture for that would be
+      // a flicker with nothing behind it.
+      onHide: () => unawaited(player.setForeground(false)),
+      onShow: () => unawaited(player.setForeground(true)),
     );
   }
 

@@ -43,6 +43,14 @@ class PlayerService extends ChangeNotifier {
   /// User preference: hold the screen awake while a video plays.
   bool keepScreenOnForVideo = true;
 
+  /// False once the app has left the screen.
+  ///
+  /// Android tears down the video surface when that happens and mpv
+  /// stops with it, which is why a video used to fall silent the moment
+  /// the screen did while audio-only carried on. The video track is
+  /// detached before that can happen; see [setForeground].
+  bool _foreground = true;
+
   /// User preference: roll on to the next ready item when one finishes.
   bool autoPlayNext = true;
 
@@ -207,10 +215,36 @@ class PlayerService extends ChangeNotifier {
     _publish();
   }
 
+  /// Tells the player whether the app is on screen.
+  ///
+  /// Leaving the screen drops the video track, which is what keeps
+  /// playback alive: nobody is looking at the picture, and the decoder
+  /// it was costing is exactly the thing that should stop. Coming back
+  /// puts it straight. The user's own choice of video or audio is never
+  /// touched — [_videoVisible] still holds that.
+  Future<void> setForeground(bool value) async {
+    if (_foreground == value) return;
+    _foreground = value;
+    final wasPlaying = _playing;
+    await _applyVideoTrack();
+    _applyWakelock();
+    // The surface can go before this runs, taking playback with it, so
+    // put it back. Only when it was actually playing — a deliberate
+    // pause before the screen went off must stay paused.
+    if (!value && wasPlaying) {
+      try {
+        await player.play();
+      } catch (e) {
+        DebugLogger.log(_tag, 'could not keep playing in background: $e');
+      }
+    }
+    _publish();
+  }
+
   Future<void> _applyVideoTrack() async {
     try {
       await player.setVideoTrack(
-        videoVisible ? VideoTrack.auto() : VideoTrack.no(),
+        videoVisible && _foreground ? VideoTrack.auto() : VideoTrack.no(),
       );
     } catch (e) {
       DebugLogger.log(_tag, 'could not switch video track: $e');
@@ -347,7 +381,7 @@ class PlayerService extends ChangeNotifier {
   /// playing. Audio-only playback deliberately lets the screen sleep —
   /// that is the whole point of listening with the phone in a pocket.
   void _applyWakelock() => _holdWakelock(
-        keepScreenOnForVideo && _playing && videoVisible,
+        keepScreenOnForVideo && _playing && videoVisible && _foreground,
       );
 
   /// Releases the screen lock without consulting [_playing].
