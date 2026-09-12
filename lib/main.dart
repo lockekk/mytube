@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'services/core/app_services.dart';
 import 'services/core/debug_logger.dart';
@@ -14,26 +15,63 @@ Future<void> main() async {
   // no UI at all — the app just disappears, which tells the user
   // nothing and leaves no trace without a cable and logcat. Every
   // startup failure is caught and shown on screen instead.
-  runZonedGuarded(() async {
-    WidgetsFlutterBinding.ensureInitialized();
+  runZonedGuarded(
+    () async {
+      WidgetsFlutterBinding.ensureInitialized();
 
-    FlutterError.onError = (details) {
-      FlutterError.presentError(details);
-      DebugLogger.error('flutter', details.exception, details.stack);
-    };
+      FlutterError.onError = (details) {
+        FlutterError.presentError(details);
+        DebugLogger.error('flutter', details.exception, details.stack);
+      };
 
-    _initMediaKit();
+      _initMediaKit();
+      await _initDesktopWindow();
 
-    try {
-      final services = await AppServices.boot();
-      runApp(MyTubeApp(services: services));
-    } catch (e, s) {
-      DebugLogger.error('startup', e, s);
-      runApp(StartupFailureApp(error: e, stack: s));
-    }
-  }, (error, stack) {
-    DebugLogger.error('uncaught', error, stack);
-  });
+      try {
+        final services = await AppServices.boot();
+        runApp(MyTubeApp(services: services));
+      } catch (e, s) {
+        DebugLogger.error('startup', e, s);
+        runApp(StartupFailureApp(error: e, stack: s));
+      }
+    },
+    (error, stack) {
+      DebugLogger.error('uncaught', error, stack);
+    },
+  );
+}
+
+/// Sizes and shows the desktop window before the first Flutter frame.
+///
+/// The show/focus cycle is not cosmetic. Shown straight from the nib, the
+/// macOS window never goes through the state transition media_kit's video
+/// output waits on: its texture stays 0x0, mpv renders into nothing, and
+/// the picture is black until the app is deactivated and reactivated by
+/// hand. Showing it here is what gets the first frame on screen.
+///
+/// The shape keeps the picture at 16:9 and adds width for the queue beside
+/// it: video 1024x576 + divider 20 + queue 380 = 1424 wide, and
+/// video 576 + app bar 56 = 632 content, +32 title bar = 664. The
+/// divider mirrors
+/// SplitView._dividerExtent.
+Future<void> _initDesktopWindow() async {
+  if (!Platform.isLinux && !Platform.isMacOS && !Platform.isWindows) return;
+  try {
+    await windowManager.ensureInitialized();
+    const options = WindowOptions(
+      size: Size(1424, 664),
+      minimumSize: Size(640, 420),
+      center: true,
+      titleBarStyle: TitleBarStyle.normal,
+    );
+    await windowManager.waitUntilReadyToShow(options, () async {
+      await windowManager.show();
+      await windowManager.focus();
+    });
+  } catch (e, s) {
+    // Costs the window size, not the app.
+    DebugLogger.error('startup', e, s);
+  }
 }
 
 /// Loads libmpv. Must run before any Player is constructed.

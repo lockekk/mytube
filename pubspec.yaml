@@ -35,6 +35,12 @@ dependencies:
   # kept in a constant that would drift from pubspec.
   package_info_plus: ^10.2.1
 
+  # Desktop window sizing, and the show/focus cycle at startup that gets
+  # media_kit's video output sized. Without it the macOS window is shown
+  # straight from the nib, the texture stays 0x0, and video stays black
+  # until the app is deactivated and reactivated by hand.
+  window_manager: ^0.5.0
+
   path: ^1.9.1
   path_provider: ^2.1.5
   shared_preferences: ^2.5.5

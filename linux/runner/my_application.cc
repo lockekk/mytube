@@ -52,7 +52,14 @@ static void my_application_activate(GApplication* application) {
     gtk_window_set_title(window, "mytube");
   }
 
-  gtk_window_set_default_size(window, 1280, 720);
+  // Same shape as macOS (see macos/Runner/MainFlutterWindow.swift): keep the
+  // picture at 16:9 and add width for the queue beside it, rather than
+  // letterboxing a video into a box shaped for something else.
+  //   video 1024x576 (16:9) + divider 20 + queue 380 = 1424 wide
+  //   video 576 + app bar 56                          =  632 tall
+  // The divider mirrors SplitView._dividerExtent, which the split adopts
+  // two-column at 720pt wide.
+  gtk_window_set_default_size(window, 1424, 632);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
