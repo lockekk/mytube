@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
+import 'merged_progress.dart';
 import 'ytdlp_backend.dart';
 
 /// Android yt-dlp, running in-process.
@@ -73,13 +74,20 @@ class YtdlpAndroidBackend implements YtdlpBackend {
     final requestId = 'dl-${_nextId++}';
     final completer = Completer<YtdlpResult>();
 
+    // Video asks for `bestvideo+bestaudio`, so two files are counted.
+    // The `/best` fallback yt-dlp takes when no such pair exists is one
+    // file, and its bar stops at the picture share until the download
+    // lands — the rarer case, and it only ever reads as fast.
+    final merged =
+        MergedProgress(passes: mode == PlaybackMode.audio ? 1 : 2);
+
     final sub = _events$
         .where((e) => e['id'] == requestId)
         .listen((e) {
       final pct = (e['progress'] as num?)?.toDouble();
       onProgress?.call(YtdlpProgress(
         // The native side reports -1 before a total size is known.
-        fraction: (pct == null || pct < 0) ? null : pct / 100,
+        fraction: merged.add((pct == null || pct < 0) ? null : pct / 100),
         line: e['line'] as String?,
       ));
     });

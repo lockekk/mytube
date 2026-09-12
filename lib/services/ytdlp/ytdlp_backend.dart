@@ -82,7 +82,10 @@ class YtdlpCancelled implements Exception {
 
 /// Progress for one running download.
 class YtdlpProgress {
-  /// 0..1, or null before yt-dlp reports a total size.
+  /// 0..1 across the whole download, or null before yt-dlp reports a
+  /// total size. A merged video download fetches two files; both
+  /// backends fold those into this single figure, so the rest of the app
+  /// never has to know how many streams a format took.
   final double? fraction;
 
   /// yt-dlp's own status line, shown verbatim under the tile.

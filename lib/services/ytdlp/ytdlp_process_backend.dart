@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
 import 'desktop_tools.dart';
+import 'merged_progress.dart';
 import 'ytdlp_backend.dart';
 
 /// Desktop yt-dlp: spawns the real binary as a child process and reads its
@@ -77,6 +78,12 @@ class YtdlpProcessBackend implements YtdlpBackend {
         quality: quality,
         ffmpeg: tools.ffmpegPath,
       );
+      // Whether this run fetches one file or two is decided by the same
+      // things that built the args above, so the fold is set up here.
+      final merged = MergedProgress(
+        passes: mode == PlaybackMode.audio || tools.ffmpegPath == null ? 1 : 2,
+      );
+
       DebugLogger.log(_tag, 'start: $bin ${args.join(' ')}');
       final proc = await Process.start(bin, args);
       process = proc;
@@ -115,7 +122,7 @@ class YtdlpProcessBackend implements YtdlpBackend {
         if (pm != null) {
           final pct = double.tryParse(pm.group(1)!);
           onProgress?.call(YtdlpProgress(
-            fraction: pct == null ? null : pct / 100,
+            fraction: merged.add(pct == null ? null : pct / 100),
             line: trimmed,
           ));
           return;
