@@ -11,6 +11,7 @@ import '../../services/core/debug_logger.dart';
 import '../../services/ytdlp/ytdlp_backend.dart';
 import '../../services/storage/storage_service.dart';
 import '../../services/ytdlp/ytdlp_status.dart';
+import '../player/sleep_timer_sheet.dart';
 import '../theme/app_theme.dart';
 
 /// Segmented buttons default to a 48dp tap target with wide padding,
@@ -218,6 +219,42 @@ class _SettingsPageState extends State<SettingsPage> {
                 onSelectionChanged: (s) => settings.setDefaultMode(s.first),
               ),
             ),
+
+            const _SectionHeader('Appearance'),
+            const ListTile(title: Text('Theme')),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                  AppTheme.gutter, 0, AppTheme.gutter, 8),
+              child: SegmentedButton<ThemeMode>(
+                showSelectedIcon: false,
+                style: _segmentedStyle,
+                segments: const [
+                  ButtonSegment(
+                    value: ThemeMode.system,
+                    label: Text('System'),
+                    icon: Icon(LucideIcons.smartphone, size: 15),
+                  ),
+                  ButtonSegment(
+                    value: ThemeMode.light,
+                    label: Text('Light'),
+                    icon: Icon(LucideIcons.sun, size: 15),
+                  ),
+                  ButtonSegment(
+                    value: ThemeMode.dark,
+                    label: Text('Dark'),
+                    icon: Icon(LucideIcons.moon, size: 15),
+                  ),
+                ],
+                selected: {settings.themeMode},
+                onSelectionChanged: (s) => settings.setThemeMode(s.first),
+              ),
+            ),
+            if (sleepTimerSupported)
+              _SettingSwitch(
+                value: settings.darkOnSleepTimer,
+                onChanged: settings.setDarkOnSleepTimer,
+                title: 'Go dark when the sleep timer starts',
+              ),
 
             const _SectionHeader('Storage'),
             ListTile(

@@ -1,4 +1,4 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/queue_item.dart';
@@ -24,6 +24,8 @@ class SettingsService extends ChangeNotifier {
   static const _kLastPlayedId = 'lastPlayedId';
   static const _kAutoPlayNext = 'autoPlayNext';
   static const _kAutoUpdateYtdlp = 'autoUpdateYtdlp';
+  static const _kThemeMode = 'themeMode';
+  static const _kDarkOnSleepTimer = 'darkOnSleepTimer';
 
   SharedPreferences? _prefs;
 
@@ -38,6 +40,8 @@ class SettingsService extends ChangeNotifier {
   String? _lastPlayedId;
   bool _autoPlayNext = true;
   bool _autoUpdateYtdlp = true;
+  ThemeMode _themeMode = ThemeMode.system;
+  bool _darkOnSleepTimer = true;
 
   /// Hold the screen awake while a video is playing.
   bool get keepScreenOnForVideo => _keepScreenOnForVideo;
@@ -101,6 +105,23 @@ class SettingsService extends ChangeNotifier {
   /// download, and it updates independently of the app.
   bool get autoUpdateYtdlp => _autoUpdateYtdlp;
 
+  /// Light, dark, or whatever the phone is set to.
+  ///
+  /// The system by default: someone who keeps their phone on a schedule,
+  /// or on dark all day, has already said what they want, and an app
+  /// that ignores it is the odd one out. Either theme can still be
+  /// pinned here for the app alone.
+  ThemeMode get themeMode => _themeMode;
+
+  /// Drop into the dark theme when a sleep timer starts.
+  ///
+  /// Setting a sleep timer says what the user is doing — settling down
+  /// in the dark — better than any theme schedule could. It is a real
+  /// theme change, kept like one: the app opens the way it was left
+  /// rather than springing back to light at dawn, and the switch in
+  /// Settings puts it back whenever they like.
+  bool get darkOnSleepTimer => _darkOnSleepTimer;
+
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     _prefs = prefs;
@@ -119,6 +140,11 @@ class SettingsService extends ChangeNotifier {
     _lastPlayedId = prefs.getString(_kLastPlayedId);
     _autoPlayNext = prefs.getBool(_kAutoPlayNext) ?? true;
     _autoUpdateYtdlp = prefs.getBool(_kAutoUpdateYtdlp) ?? true;
+    _darkOnSleepTimer = prefs.getBool(_kDarkOnSleepTimer) ?? true;
+    _themeMode = ThemeMode.values.firstWhere(
+      (m) => m.name == prefs.getString(_kThemeMode),
+      orElse: () => ThemeMode.system,
+    );
     notifyListeners();
   }
 
@@ -208,6 +234,19 @@ class SettingsService extends ChangeNotifier {
     if (sideBySide != null) {
       await _prefs?.setDouble(_kSplitSideBySide, sideBySide);
     }
+  }
+
+  Future<void> setDarkOnSleepTimer(bool value) async {
+    _darkOnSleepTimer = value;
+    notifyListeners();
+    await _prefs?.setBool(_kDarkOnSleepTimer, value);
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    if (_themeMode == mode) return;
+    _themeMode = mode;
+    notifyListeners();
+    await _prefs?.setString(_kThemeMode, mode.name);
   }
 
   /// Hands an axis back to the video, which is what the divider's

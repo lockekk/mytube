@@ -31,6 +31,11 @@ class SleepTimer extends ChangeNotifier {
   /// modes stop simply by not advancing.
   final Future<void> Function() _onFire;
 
+  /// Called whenever a timer starts, of whatever kind. The app hangs
+  /// the switch to the dark theme off this; the timer itself knows
+  /// nothing about themes.
+  void Function()? onStarted;
+
   SleepMode _mode = SleepMode.off;
   Timer? _ticker;
   DateTime? _deadline;
@@ -55,6 +60,7 @@ class SleepTimer extends ChangeNotifier {
     _deadline = DateTime.now().add(duration);
     // The tick only drives the label. Firing is decided against the
     // deadline, so a coalesced tick cannot overshoot unnoticed.
+    onStarted?.call();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       final deadline = _deadline;
       if (deadline == null) return;
@@ -71,12 +77,14 @@ class SleepTimer extends ChangeNotifier {
   void startEndOfFile() {
     cancel();
     _mode = SleepMode.endOfFile;
+    onStarted?.call();
     notifyListeners();
   }
 
   void startEndOfQueue() {
     cancel();
     _mode = SleepMode.endOfQueue;
+    onStarted?.call();
     notifyListeners();
   }
 

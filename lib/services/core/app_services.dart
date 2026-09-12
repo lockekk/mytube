@@ -111,6 +111,15 @@ class AppServices {
         unawaited(settings.setLastPlayedId(id));
       });
 
+    // Setting a sleep timer is someone saying they are going to sleep,
+    // which is a better signal than any clock: the app goes dark for it,
+    // and stays that way until they say otherwise.
+    services.sleepTimer.onStarted = () {
+      if (!settings.darkOnSleepTimer) return;
+      if (settings.themeMode == ThemeMode.dark) return;
+      unawaited(settings.setThemeMode(ThemeMode.dark));
+    };
+
     settings.addListener(() {
       player.keepScreenOnForVideo = settings.keepScreenOnForVideo;
       player.autoPlayNext = settings.autoPlayNext;

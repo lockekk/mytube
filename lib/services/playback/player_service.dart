@@ -26,6 +26,15 @@ class PlayerService extends ChangeNotifier {
   final DownloadManager _queue;
 
   final Player player = Player();
+
+  /// Built on first use, and that must not be before the first frame.
+  ///
+  /// Creating it marks the player as having a video controller attached,
+  /// and from then on `open()` waits for that controller to be ready —
+  /// which waits for a frame. Touch this during startup, before runApp,
+  /// and the restore deadlocks against a frame that cannot be drawn
+  /// until startup finishes. The UI is the only thing that should reach
+  /// for it.
   late final VideoController videoController = VideoController(player);
 
   late final AudioFocus _focus = AudioFocus(
@@ -110,6 +119,13 @@ class PlayerService extends ChangeNotifier {
   /// What it is for is the split: the pane holding the video should be
   /// exactly the size that video needs, and only the file can say what
   /// that is.
+  ///
+  /// Deliberately mpv's own numbers for the file, and not the video
+  /// controller's rect: that rect is the size of the output surface,
+  /// which media_kit keeps in step with the widget it is drawn into. Ask
+  /// it how big the picture is and it answers with the size of the box
+  /// you are trying to work out — a loop that settles wherever the
+  /// clamp stops it, with black around the video to show for it.
   double? get videoAspect {
     final width = _videoWidth;
     final height = _videoHeight;

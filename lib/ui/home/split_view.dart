@@ -13,7 +13,7 @@ import 'package:flutter/material.dart';
 /// divider is far below finger precision, so a near-miss drag lands in
 /// a pane and the split appears stuck. A finger-sized invisible strip
 /// sits over the divider to catch those.
-class SplitView extends StatelessWidget {
+class SplitView extends StatefulWidget {
   const SplitView({
     super.key,
     required this.axis,
@@ -44,6 +44,9 @@ class SplitView extends StatelessWidget {
 
   final Widget first;
   final Widget second;
+
+  @override
+  State<SplitView> createState() => _SplitViewState();
 
   /// The queue may not be driven below a third of the space: less than
   /// that is one clipped row, which is no use to anybody.
@@ -89,9 +92,24 @@ class SplitView extends StatelessWidget {
   /// Finger-sized grab strip over the divider — Apple's 44pt minimum.
   static const _grabExtent = 44.0;
 
+}
+
+class _SplitViewState extends State<SplitView> {
+  /// How far a drag must travel before it counts as one.
+  ///
+  /// Taps and stray movement land inside this and change nothing, so the
+  /// split is not quietly pinned by a thumb on its way past.
+  static const _slop = 8.0;
+
+  /// Movement so far in a gesture that has not yet cleared [_slop].
+  double _slack = 0;
+
+  /// True once this gesture has cleared the slop and is really a drag.
+  bool _dragging = false;
+
   @override
   Widget build(BuildContext context) {
-    final vertical = axis == Axis.vertical;
+    final vertical = widget.axis == Axis.vertical;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -99,33 +117,60 @@ class SplitView extends StatelessWidget {
 
         // Unbounded or absurdly small: stack them and let the second
         // pane take what is left, as if there were no split at all.
-        if (!total.isFinite || total < _dividerExtent * 4) {
-          return _lay([first, Expanded(child: second)]);
+        if (!total.isFinite || total < SplitView._dividerExtent * 4) {
+          return _lay([widget.first, Expanded(child: widget.second)]);
         }
 
-        final clamped = ratio.clamp(minFirst, 1 - minSecond);
-        final firstExtent = (total - _dividerExtent) * clamped;
+        final clamped = widget.ratio.clamp(SplitView.minFirst, 1 - SplitView.minSecond);
+        final firstExtent = (total - SplitView._dividerExtent) * clamped;
 
+        // Slop first: the grab strip is a finger wide and lies over the
+        // top of the queue, so a scroll that starts near the divider used
+        // to nudge the split. Any nudge at all was permanent — a stored
+        // split is the user's word, and it overrides the size the video
+        // asks for — so a thumb passing through would quietly retire the
+        // fit for good. Below the threshold nothing is written at all.
         void dragBy(double delta) {
-          final next = (clamped + delta / (total - _dividerExtent))
-              .clamp(minFirst, 1 - minSecond);
-          onRatioChanged(next);
+          if (!_dragging) {
+            _slack += delta;
+            if (_slack.abs() < _slop) return;
+            _dragging = true;
+            // Whatever is left over after the slop still counts, so the
+            // divider does not lurch when it finally takes hold.
+            delta = _slack.sign * (_slack.abs() - _slop);
+          }
+          final next = (clamped + delta / (total - SplitView._dividerExtent))
+              .clamp(SplitView.minFirst, 1 - SplitView.minSecond);
+          widget.onRatioChanged(next);
+        }
+
+        void dragStart() {
+          _slack = 0;
+          _dragging = false;
+        }
+
+        // Nothing moved, so there is nothing to remember.
+        void dragEnd() {
+          if (!_dragging) return;
+          _dragging = false;
+          widget.onDragEnd?.call();
         }
 
         final panes = _lay([
           SizedBox(
             height: vertical ? firstExtent : null,
             width: vertical ? null : firstExtent,
-            child: first,
+            child: widget.first,
           ),
           _Divider(
-            axis: axis,
-            extent: _dividerExtent,
+            axis: widget.axis,
+            extent: SplitView._dividerExtent,
+            onDragStart: dragStart,
             onDragBy: dragBy,
-            onDragEnd: onDragEnd,
-            onReset: onReset,
+            onDragEnd: dragEnd,
+            onReset: widget.onReset,
           ),
-          Expanded(child: second),
+          Expanded(child: widget.second),
         ]);
 
         final touch = switch (Theme.of(context).platform) {
@@ -135,7 +180,7 @@ class SplitView extends StatelessWidget {
         if (!touch) return panes;
 
         // Centre the grab strip on the divider.
-        final start = firstExtent + _dividerExtent / 2 - _grabExtent / 2;
+        final start = firstExtent + SplitView._dividerExtent / 2 - SplitView._grabExtent / 2;
         return Stack(
           children: [
             panes,
@@ -144,8 +189,8 @@ class SplitView extends StatelessWidget {
               bottom: vertical ? null : 0,
               left: vertical ? 0 : start,
               right: vertical ? 0 : null,
-              height: vertical ? _grabExtent : null,
-              width: vertical ? null : _grabExtent,
+              height: vertical ? SplitView._grabExtent : null,
+              width: vertical ? null : SplitView._grabExtent,
               child: GestureDetector(
                 // Opaque, not translucent. The pane below is a scrolling
                 // list, and a translucent strip lets that list into the
@@ -154,13 +199,14 @@ class SplitView extends StatelessWidget {
                 // pointer outright costs a ~12px band either side of the
                 // divider, which is the handle anyway.
                 behavior: HitTestBehavior.opaque,
+                onVerticalDragStart: vertical ? (_) => dragStart() : null,
                 onVerticalDragUpdate:
                     vertical ? (d) => dragBy(d.delta.dy) : null,
-                onVerticalDragEnd: vertical ? (_) => onDragEnd?.call() : null,
+                onVerticalDragEnd: vertical ? (_) => dragEnd() : null,
+                onHorizontalDragStart: vertical ? null : (_) => dragStart(),
                 onHorizontalDragUpdate:
                     vertical ? null : (d) => dragBy(d.delta.dx),
-                onHorizontalDragEnd:
-                    vertical ? null : (_) => onDragEnd?.call(),
+                onHorizontalDragEnd: vertical ? null : (_) => dragEnd(),
               ),
             ),
           ],
@@ -169,7 +215,7 @@ class SplitView extends StatelessWidget {
     );
   }
 
-  Widget _lay(List<Widget> children) => axis == Axis.vertical
+  Widget _lay(List<Widget> children) => widget.axis == Axis.vertical
       ? Column(
           crossAxisAlignment: CrossAxisAlignment.stretch, children: children)
       : Row(
@@ -180,6 +226,7 @@ class _Divider extends StatelessWidget {
   const _Divider({
     required this.axis,
     required this.extent,
+    required this.onDragStart,
     required this.onDragBy,
     this.onDragEnd,
     this.onReset,
@@ -187,6 +234,7 @@ class _Divider extends StatelessWidget {
 
   final Axis axis;
   final double extent;
+  final VoidCallback onDragStart;
   final ValueChanged<double> onDragBy;
   final VoidCallback? onDragEnd;
   final VoidCallback? onReset;
@@ -202,8 +250,10 @@ class _Divider extends StatelessWidget {
           : SystemMouseCursors.resizeColumn,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
+        onVerticalDragStart: vertical ? (_) => onDragStart() : null,
         onVerticalDragUpdate: vertical ? (d) => onDragBy(d.delta.dy) : null,
         onVerticalDragEnd: vertical ? (_) => onDragEnd?.call() : null,
+        onHorizontalDragStart: vertical ? null : (_) => onDragStart(),
         onHorizontalDragUpdate: vertical ? null : (d) => onDragBy(d.delta.dx),
         onHorizontalDragEnd: vertical ? null : (_) => onDragEnd?.call(),
         onDoubleTap: onReset,

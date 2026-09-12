@@ -13,13 +13,18 @@ class MyTubeApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return ServicesScope(
       services: services,
-      child: MaterialApp(
-        title: 'MyTube',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.light(),
-        darkTheme: AppTheme.dark(),
-        themeMode: ThemeMode.dark,
-        home: const HomePage(),
+      // Rebuilt on a settings change so switching the theme takes hold
+      // at once, rather than at the next restart.
+      child: ListenableBuilder(
+        listenable: services.settings,
+        builder: (context, _) => MaterialApp(
+          title: 'MyTube',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
+          themeMode: services.settings.themeMode,
+          home: const HomePage(),
+        ),
       ),
     );
   }
