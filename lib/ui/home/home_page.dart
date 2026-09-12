@@ -31,6 +31,12 @@ class _HomePageState extends State<HomePage> {
   /// Only the unlock button stays live.
   bool _locked = false;
 
+  /// True while the link field is open. It stays shut by default:
+  /// sharing from YouTube is how videos normally arrive, so a field
+  /// that is always on screen costs a row of the queue every session
+  /// and catches the keyboard on a stray tap.
+  bool _adding = false;
+
   /// The share-feedback notifier, kept so [dispose] can detach without
   /// touching the widget tree.
   ValueNotifier<String?>? _feedback;
@@ -94,6 +100,17 @@ class _HomePageState extends State<HomePage> {
     _toast(message);
   }
 
+  void _toggleAdding() {
+    setState(() => _adding = !_adding);
+    if (!_adding) FocusManager.instance.primaryFocus?.unfocus();
+  }
+
+  void _closeAdding() {
+    if (!_adding) return;
+    setState(() => _adding = false);
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
+
   void _toggleFullscreen() {
     setState(() => _fullscreen = !_fullscreen);
     _applySystemUi();
@@ -139,11 +156,16 @@ class _HomePageState extends State<HomePage> {
     switch (result.outcome) {
       case AddOutcome.added:
         _urlController.clear();
+        _closeAdding();
         _toast('Added to the queue.');
       case AddOutcome.duplicate:
         _urlController.clear();
+        _closeAdding();
         _toast('Already in the queue.');
       case AddOutcome.rejected:
+        // Left open, and left as typed: the text is nearly always a
+        // link with something wrong with it, and clearing it would
+        // throw away the part worth correcting.
         _toast('That does not look like a link.');
     }
   }
@@ -200,9 +222,13 @@ class _HomePageState extends State<HomePage> {
 
     return PopScope(
       // Back leaves fullscreen or unlocks before it leaves the app.
-      canPop: !_fullscreen && !_locked,
+      canPop: !_fullscreen && !_locked && !_adding,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        if (_adding) {
+          _closeAdding();
+          return;
+        }
         setState(() {
           if (_locked) {
             _locked = false;
@@ -225,6 +251,17 @@ class _HomePageState extends State<HomePage> {
           : AppBar(
               title: const Text('MyTube'),
               actions: [
+                IconButton(
+                  tooltip: _adding ? 'Close' : 'Add a link',
+                  onPressed: _toggleAdding,
+                  icon: Icon(
+                    _adding ? LucideIcons.x : LucideIcons.plus,
+                    size: 19,
+                    color: _adding
+                        ? Theme.of(context).colorScheme.primary
+                        : null,
+                  ),
+                ),
                 if (sleepTimerSupported)
                   ListenableBuilder(
                     // The boundary modes take their countdown from the
@@ -406,10 +443,19 @@ class _HomePageState extends State<HomePage> {
               if (mounted) await _checkBackend();
             },
           ),
-        _AddUrlBar(
-          controller: _urlController,
-          onSubmit: _addFromField,
-          onPaste: _pasteAndAdd,
+        // Grows and shrinks in place rather than appearing whole, so
+        // the queue below is visibly pushed down instead of jumping.
+        AnimatedSize(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOut,
+          alignment: Alignment.topCenter,
+          child: _adding
+              ? _AddUrlBar(
+                  controller: _urlController,
+                  onSubmit: _addFromField,
+                  onPaste: _pasteAndAdd,
+                )
+              : const SizedBox(width: double.infinity),
         ),
         Expanded(
           child: ListenableBuilder(
@@ -507,7 +553,7 @@ class _EmptyState extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               'Share a video from YouTube to MyTube, '
-              'or paste a link above.',
+              'or add a link with + above.',
               textAlign: TextAlign.center,
               style: Theme.of(context)
                   .textTheme
@@ -542,12 +588,16 @@ class _AddUrlBar extends StatelessWidget {
           Expanded(
             child: TextField(
               controller: controller,
+              // Opened by a deliberate tap, so the keyboard is what the
+              // user came for; making them tap the field as well would
+              // be a second tap for nothing.
+              autofocus: true,
               onSubmitted: (_) => onSubmit(),
               textInputAction: TextInputAction.done,
               autocorrect: false,
               decoration: const InputDecoration(
                 hintText: 'Paste a video link',
-                prefixIcon: Icon(LucideIcons.plus, size: 17),
+                prefixIcon: Icon(LucideIcons.link, size: 17),
               ),
             ),
           ),
