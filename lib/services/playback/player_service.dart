@@ -267,15 +267,22 @@ class PlayerService extends ChangeNotifier {
     // was finished, not interrupted; starting there would replay nothing.
     final start = item.positionSeconds;
 
+    final resumeAt = resume && start > 2 ? Duration(seconds: start) : null;
+
     _opening = true;
     try {
-      await player.open(Media(path), play: false);
+      // Opened *at* the resume point rather than seeked to it afterwards.
+      // A seek issued straight after open() is dropped on the floor --
+      // mpv has not finished loading the file and has nowhere to seek in
+      // yet -- so playback began at zero while the scrubber, set by hand
+      // below, claimed otherwise. Media.start is mpv's own --start, which
+      // it applies as it loads and cannot race.
+      await player.open(Media(path, start: resumeAt), play: false);
       await _applyVideoTrack();
-      if (resume && start > 2) {
-        await player.seek(Duration(seconds: start));
+      if (resumeAt != null) {
         // open() reports zero until it has decoded, and a restored item
         // never plays, so nothing else would correct the scrubber.
-        _position = Duration(seconds: start);
+        _position = resumeAt;
       }
     } finally {
       // Only now is the player where the item says it is, so position
