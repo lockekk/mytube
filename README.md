@@ -94,9 +94,8 @@ Settings → Downloader shows the version in use and whether it is
 current, and has a **Check** button if you want to look right now. You
 can turn the automatic update off there.
 
-If a download still fails, its row shows the actual error; **Show
-error** in the row menu gives the full text, and **Retry** runs it
-again.
+If a download still fails, its row shows the actual error and a retry
+button; **Show error** in the row menu gives the full text.
 
 ## Desktop
 

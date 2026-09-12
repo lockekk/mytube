@@ -93,10 +93,23 @@ class QueueTile extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 4),
+              // Retrying is the one thing a failed row is nearly always
+              // for, so it gets its own button rather than hiding a tap
+              // deep inside the menu.
+              if (item.state == ItemState.failed)
+                IconButton(
+                  onPressed: onRetry,
+                  tooltip: 'Retry',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    LucideIcons.rotateCcw,
+                    size: 18,
+                    color: scheme.error,
+                  ),
+                ),
               _Menu(
                 item: item,
                 onRemove: onRemove,
-                onRetry: onRetry,
                 onPlay: onPlay,
                 onSelectMode: onSelectMode,
               ),
@@ -160,22 +173,14 @@ class _Subtitle extends StatelessWidget {
 
     switch (item.state) {
       case ItemState.failed:
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              _firstLine(item.error ?? 'Download failed'),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: style?.copyWith(color: scheme.error),
-            ),
-            if (item.upgradeSuggested)
-              Text(
-                'Updating yt-dlp may fix this.',
-                style: style?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-          ],
+        // No upgrade nudge here: most failures are a transient glitch a
+        // retry clears, and pointing every one of them at yt-dlp sends
+        // people updating for no reason.
+        return Text(
+          _firstLine(item.error ?? 'Download failed'),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: style?.copyWith(color: scheme.error),
         );
       case ItemState.downloading:
         return Text(
@@ -223,13 +228,12 @@ class _Subtitle extends StatelessWidget {
   }
 }
 
-enum _MenuAction { play, mode, retry, details, remove }
+enum _MenuAction { play, mode, details, remove }
 
 class _Menu extends StatelessWidget {
   const _Menu({
     required this.item,
     required this.onRemove,
-    required this.onRetry,
     required this.onPlay,
     required this.onSelectMode,
   });
@@ -237,7 +241,6 @@ class _Menu extends StatelessWidget {
   final QueueItem item;
   final void Function(PlaybackMode) onSelectMode;
   final VoidCallback onRemove;
-  final VoidCallback onRetry;
   final VoidCallback onPlay;
 
   @override
@@ -253,8 +256,6 @@ class _Menu extends StatelessWidget {
             onSelectMode(item.mode == PlaybackMode.video
                 ? PlaybackMode.audio
                 : PlaybackMode.video);
-          case _MenuAction.retry:
-            onRetry();
           case _MenuAction.details:
             _showError(context, item);
           case _MenuAction.remove:
@@ -298,16 +299,9 @@ class _Menu extends StatelessWidget {
                 : null,
           ),
         ),
-        if (item.state == ItemState.failed) ...[
-          const PopupMenuItem(
-            value: _MenuAction.retry,
-            child: ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(LucideIcons.rotateCcw, size: 16),
-              title: Text('Retry'),
-            ),
-          ),
+        // Retry lives on the row itself; the menu keeps the full error,
+        // which the one line under the title can only hint at.
+        if (item.state == ItemState.failed)
           const PopupMenuItem(
             value: _MenuAction.details,
             child: ListTile(
@@ -317,7 +311,6 @@ class _Menu extends StatelessWidget {
               title: Text('Show error'),
             ),
           ),
-        ],
         const PopupMenuItem(
           value: _MenuAction.remove,
           child: ListTile(
