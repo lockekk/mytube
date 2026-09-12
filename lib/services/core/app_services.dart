@@ -104,8 +104,12 @@ class AppServices {
     player
       ..stopAtItemEnd = (() => services.sleepTimer.stopAtItemEnd)
       ..onPlaybackEnded = services.sleepTimer.onPlaybackEnded
-      ..onCurrentChanged =
-          ((id) => unawaited(settings.setLastPlayedId(id)));
+      ..onCurrentChanged = ((id) {
+        // The queue orders itself around the playhead: a shared link is
+        // inserted after this item, and downloads run from it outwards.
+        queue.nowPlayingId = id;
+        unawaited(settings.setLastPlayedId(id));
+      });
 
     settings.addListener(() {
       player.keepScreenOnForVideo = settings.keepScreenOnForVideo;

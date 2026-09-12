@@ -1,0 +1,46 @@
+import '../../models/queue_item.dart';
+
+/// Where new items go, and which one is fetched next.
+///
+/// Both answers depend on where the playhead is, which is why they live
+/// together. Pure functions over a queue snapshot, so the rules can be
+/// tested without a backend or a player.
+class QueueOrder {
+  QueueOrder._();
+
+  /// Where a newly added item belongs: straight after whatever is
+  /// playing, so it is the next thing up without disturbing the item
+  /// the user is in the middle of.
+  ///
+  /// With nothing playing it goes to the top — what you just shared is
+  /// almost always what you want first.
+  ///
+  /// Sharing several in a row puts the newest nearest the playhead, so
+  /// a batch plays newest-first. That is the same instinct the top of
+  /// the queue follows, applied where the playhead actually is.
+  static int insertIndex(List<QueueItem> items, String? playingId) {
+    if (playingId == null) return 0;
+    final playing = items.indexWhere((i) => i.id == playingId);
+    return playing < 0 ? 0 : playing + 1;
+  }
+
+  /// The item the downloader should fetch next: the first queued one
+  /// from the playhead down, so what plays next is what arrives next.
+  ///
+  /// Items above the playhead have already been passed; they are picked
+  /// up once the run below is clear, rather than making the video the
+  /// user is about to reach wait behind them.
+  static QueueItem? nextToDownload(List<QueueItem> items, String? playingId) {
+    final playing =
+        playingId == null ? -1 : items.indexWhere((i) => i.id == playingId);
+    final from = playing < 0 ? 0 : playing;
+
+    for (var i = from; i < items.length; i++) {
+      if (items[i].state == ItemState.queued) return items[i];
+    }
+    for (var i = 0; i < from; i++) {
+      if (items[i].state == ItemState.queued) return items[i];
+    }
+    return null;
+  }
+}

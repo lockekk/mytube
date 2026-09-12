@@ -10,6 +10,7 @@ import '../core/settings_service.dart';
 import '../storage/storage_service.dart';
 import '../ytdlp/youtube_url.dart';
 import '../ytdlp/ytdlp_backend.dart';
+import 'queue_order.dart';
 
 /// Outcome of [DownloadManager.add], so the caller can tell the user
 /// whether anything actually happened.
@@ -43,6 +44,11 @@ class DownloadManager extends ChangeNotifier {
   /// Pauses the runner without touching the queue. A download already in
   /// flight is left to finish.
   bool _paused = false;
+
+  /// The item the player currently holds, or null. Set by the player, and
+  /// used only to order the queue around the playhead: a share lands
+  /// after it, and downloads run from it outwards.
+  String? nowPlayingId;
 
   bool _loaded = false;
   Timer? _saveDebounce;
@@ -124,9 +130,10 @@ class DownloadManager extends ChangeNotifier {
 
     final item = QueueItem.fresh(url)
       ..videoId = YoutubeUrl.videoIdOf(url);
-    // Newest first: what you just shared is almost always what you
-    // want next, and the queue downloads from the top.
-    _items.insert(0, item);
+    // Straight after whatever is playing, never on top of it: a video
+    // shared in from another app is the next thing to watch, not a
+    // reason to interrupt the one already running.
+    _items.insert(QueueOrder.insertIndex(_items, nowPlayingId), item);
     notifyListeners();
     _scheduleSave();
     unawaited(_pump());
@@ -263,13 +270,7 @@ class DownloadManager extends ChangeNotifier {
   Future<void> _pump() async {
     if (_paused || _current != null || !_loaded) return;
 
-    QueueItem? next;
-    for (final item in _items) {
-      if (item.state == ItemState.queued) {
-        next = item;
-        break;
-      }
-    }
+    final next = QueueOrder.nextToDownload(_items, nowPlayingId);
     if (next == null) return;
 
     if (!await _backend.isAvailable()) {
