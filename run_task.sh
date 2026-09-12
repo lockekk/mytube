@@ -40,7 +40,7 @@ TASKS=(
   "linux-build:build the Linux bundle as a tarball"
   "appimage:build a Linux AppImage"
   "deb:build a Linux .deb package"
-  "macos-build:build the macOS app as a zip"
+  "macos-build:build the macOS app as a dmg"
   "keystore:create the release signing key (once, before the first release)"
   "install:adb install the APK from build/outputs"
   "logs:tail this app's device logs"
@@ -92,11 +92,8 @@ case "${1:-menu}" in
 
   macos-build)
     flutter build macos --release
-    # Zipped, not a bare .app: a release asset has to be a single file,
-    # and ditto preserves the bundle's symlinks and permissions.
-    APP=build/macos/Build/Products/Release/mytube.app
-    ditto -c -k --keepParent "$APP" build/mytube-macos.zip
-    finalize build/mytube-macos.zip macos zip arm64
+    scripts/create_dmg.sh
+    finalize "build_dmg/MyTube-${VERSION}-arm64.dmg" macos dmg arm64
     ;;
 
   keystore)
