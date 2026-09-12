@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 /// position is held as a ratio rather than a pixel count so a rotation
 /// or a resized window keeps the split the user chose instead of
 /// squashing a pane, and it is clamped on every layout so neither pane
-/// can be driven below [minRatio].
+/// can be driven below its minimum.
 ///
 /// The shape here follows `score-cut`'s `RowSplit`, including the one
 /// thing that is easy to get wrong: on a touch screen the visible
@@ -29,7 +29,8 @@ class SplitView extends StatelessWidget {
   /// puts them side by side.
   final Axis axis;
 
-  /// Share of the space [first] gets, clamped to [minRatio]..1-[minRatio].
+  /// Share of the space [first] gets, clamped to
+  /// [minFirst]..1-[minSecond].
   final double ratio;
 
   final ValueChanged<double> onRatioChanged;
@@ -44,10 +45,43 @@ class SplitView extends StatelessWidget {
   final Widget first;
   final Widget second;
 
-  /// Neither pane may take less than a third of the screen. Below that
-  /// the player has no room for its controls and the queue shows one
-  /// clipped row, so there is nothing to be gained by allowing it.
-  static const minRatio = 1 / 3;
+  /// The queue may not be driven below a third of the space: less than
+  /// that is one clipped row, which is no use to anybody.
+  static const minSecond = 1 / 3;
+
+  /// The player may go well below that. It no longer needs a row of its
+  /// own for the controls — they float over the picture — so its floor
+  /// is set by what a wide video actually needs: a 21:9 film at the full
+  /// width of a phone held upright is about a fifth of the screen, and
+  /// pinning it any higher would put black bars around the very videos
+  /// this is meant to fit.
+  static const minFirst = 0.2;
+
+  /// The share [first] needs to show a picture of [aspect] at its
+  /// natural size — as wide as the pane when stacked, as tall as the
+  /// pane when side by side — within [space].
+  ///
+  /// Returns the raw figure; the clamp above still applies, so a portrait
+  /// video that would swallow the queue is held back. Null when there is
+  /// nothing to measure, which is the caller's cue to fall back to a
+  /// fixed default.
+  static double? fitRatio({
+    required Axis axis,
+    required Size space,
+    required double? aspect,
+  }) {
+    if (aspect == null || aspect <= 0) return null;
+    if (!space.width.isFinite || !space.height.isFinite) return null;
+
+    if (axis == Axis.vertical) {
+      final total = space.height - _dividerExtent;
+      if (total <= 0) return null;
+      return (space.width / aspect) / total;
+    }
+    final total = space.width - _dividerExtent;
+    if (total <= 0) return null;
+    return (space.height * aspect) / total;
+  }
 
   /// The divider itself: what is drawn, and what a mouse can grab.
   static const _dividerExtent = 20.0;
@@ -69,12 +103,12 @@ class SplitView extends StatelessWidget {
           return _lay([first, Expanded(child: second)]);
         }
 
-        final clamped = ratio.clamp(minRatio, 1 - minRatio);
+        final clamped = ratio.clamp(minFirst, 1 - minSecond);
         final firstExtent = (total - _dividerExtent) * clamped;
 
         void dragBy(double delta) {
           final next = (clamped + delta / (total - _dividerExtent))
-              .clamp(minRatio, 1 - minRatio);
+              .clamp(minFirst, 1 - minSecond);
           onRatioChanged(next);
         }
 

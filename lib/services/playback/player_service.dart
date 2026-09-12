@@ -56,6 +56,8 @@ class PlayerService extends ChangeNotifier {
   final _subs = <StreamSubscription<dynamic>>[];
 
   QueueItem? _current;
+  int? _videoWidth;
+  int? _videoHeight;
   bool _playing = false;
   bool _buffering = false;
   Duration _position = Duration.zero;
@@ -101,6 +103,22 @@ class PlayerService extends ChangeNotifier {
   double get rate => _rate;
   bool get hasMedia => _current != null;
 
+  /// The picture's width over its height, or null when there is nothing
+  /// to measure: an audio-only item, or the moment before mpv has
+  /// decoded enough of a new file to know.
+  ///
+  /// What it is for is the split: the pane holding the video should be
+  /// exactly the size that video needs, and only the file can say what
+  /// that is.
+  double? get videoAspect {
+    final width = _videoWidth;
+    final height = _videoHeight;
+    if (width == null || height == null || width <= 0 || height <= 0) {
+      return null;
+    }
+    return width / height;
+  }
+
   /// True when a video surface should be on screen: the file carries a
   /// video stream and the user has not chosen to listen only.
   bool get videoVisible =>
@@ -132,6 +150,16 @@ class PlayerService extends ChangeNotifier {
       // paused), so nothing happens and the controls look dead.
       // Position reaches the session on the state changes below, and
       // after a seek, which are the only times it actually jumps.
+      notifyListeners();
+    }));
+    _subs.add(player.stream.width.listen((value) {
+      if (value == _videoWidth) return;
+      _videoWidth = value;
+      notifyListeners();
+    }));
+    _subs.add(player.stream.height.listen((value) {
+      if (value == _videoHeight) return;
+      _videoHeight = value;
       notifyListeners();
     }));
     _subs.add(player.stream.duration.listen((value) {

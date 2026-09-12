@@ -345,8 +345,8 @@ class _HomePageState extends State<HomePage> {
                   return _fullscreen
                       ? _buildPlayer(expand: true)
                       : wide
-                          ? _buildWide(services)
-                          : _buildNarrow(services);
+                          ? _buildWide(services, constraints.biggest)
+                          : _buildNarrow(services, constraints.biggest);
                 },
               ),
             ),
@@ -375,21 +375,26 @@ class _HomePageState extends State<HomePage> {
       );
 
   /// Player left, queue right.
-  Widget _buildWide(AppServices services) => _buildSplit(
+  Widget _buildWide(AppServices services, Size space) => _buildSplit(
         services,
         axis: Axis.horizontal,
+        space: space,
         ratio: () => services.settings.splitSideBySide,
         onRatio: services.settings.setSplitSideBySide,
-        reset: () => services.settings.setSplitSideBySide(0.6),
+        reset: () => services.settings.clearSplit(Axis.horizontal),
+        // Only ever used for an item with no picture to measure.
+        fallback: 0.6,
       );
 
   /// Player on top, queue underneath.
-  Widget _buildNarrow(AppServices services) => _buildSplit(
+  Widget _buildNarrow(AppServices services, Size space) => _buildSplit(
         services,
         axis: Axis.vertical,
+        space: space,
         ratio: () => services.settings.splitStacked,
         onRatio: services.settings.setSplitStacked,
-        reset: () => services.settings.setSplitStacked(0.5),
+        reset: () => services.settings.clearSplit(Axis.vertical),
+        fallback: 0.5,
       );
 
   /// The two panes and the handle between them.
@@ -405,18 +410,35 @@ class _HomePageState extends State<HomePage> {
   Widget _buildSplit(
     AppServices services, {
     required Axis axis,
-    required double Function() ratio,
+    required Size space,
+    required double? Function() ratio,
     required ValueChanged<double> onRatio,
     required VoidCallback reset,
+    required double fallback,
   }) {
     return ListenableBuilder(
       listenable: Listenable.merge([services.player, services.settings]),
       builder: (context, _) {
         final queue = _buildQueueColumn(services);
-        if (services.player.current == null) return queue;
+        final player = services.player;
+        if (player.current == null) return queue;
+
+        // The user's own split wins wherever they have set one. Failing
+        // that the picture decides: the pane is made the size the video
+        // actually needs, so nothing is scaled down and no black is
+        // added around it. The fixed number is the last resort, for an
+        // item with no picture to measure.
+        final fit = player.videoVisible
+            ? SplitView.fitRatio(
+                axis: axis,
+                space: space,
+                aspect: player.videoAspect,
+              )
+            : null;
+
         return SplitView(
           axis: axis,
-          ratio: ratio(),
+          ratio: ratio() ?? fit ?? fallback,
           onRatioChanged: onRatio,
           onDragEnd: services.settings.commitSplit,
           onReset: () {

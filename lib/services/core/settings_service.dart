@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/queue_item.dart';
@@ -13,8 +13,12 @@ class SettingsService extends ChangeNotifier {
   static const _kDefaultMode = 'defaultMode';
   static const _kSleepMinutes = 'sleepTimerMinutes';
   static const _kSleepPresets = 'sleepTimerPresets';
-  static const _kSplitStacked = 'splitStacked';
-  static const _kSplitSideBySide = 'splitSideBySide';
+  // Version-2 keys. The originals held a value for every user, written
+  // whenever either divider was dragged, so nothing would ever have
+  // fallen back to the video's own shape. Reading new keys retires those
+  // once, and the next drag is remembered under these.
+  static const _kSplitStacked = 'splitStacked2';
+  static const _kSplitSideBySide = 'splitSideBySide2';
   static const _kResumeLast = 'resumeLastPlayed';
   static const _kDownloadQuality = 'downloadQuality';
   static const _kLastPlayedId = 'lastPlayedId';
@@ -27,8 +31,8 @@ class SettingsService extends ChangeNotifier {
   PlaybackMode _defaultMode = PlaybackMode.video;
   int _sleepTimerMinutes = 30;
   List<int> _sleepTimerPresets = List.of(defaultSleepPresets);
-  double _splitStacked = 0.5;
-  double _splitSideBySide = 0.6;
+  double? _splitStacked;
+  double? _splitSideBySide;
   bool _resumeLastPlayed = true;
   DownloadQuality _downloadQuality = DownloadQuality.best;
   String? _lastPlayedId;
@@ -63,8 +67,13 @@ class SettingsService extends ChangeNotifier {
   /// queue, and when it sits *beside* it. Two values, because a split
   /// that reads well stacked in portrait is not the one that reads well
   /// as two columns.
-  double get splitStacked => _splitStacked;
-  double get splitSideBySide => _splitSideBySide;
+  ///
+  /// Null until the user drags a divider. Until then the split is the
+  /// video's to decide — the pane is made the size the picture actually
+  /// needs — and a fixed number here would only override that with a
+  /// guess.
+  double? get splitStacked => _splitStacked;
+  double? get splitSideBySide => _splitSideBySide;
 
   /// How much to spend on a download: everything YouTube offers, or
   /// a smaller file.
@@ -102,8 +111,8 @@ class SettingsService extends ChangeNotifier {
     );
     _sleepTimerMinutes = prefs.getInt(_kSleepMinutes) ?? 30;
     _sleepTimerPresets = _readPresets(prefs);
-    _splitStacked = _readSplit(prefs, _kSplitStacked, 0.5);
-    _splitSideBySide = _readSplit(prefs, _kSplitSideBySide, 0.6);
+    _splitStacked = _readSplit(prefs, _kSplitStacked);
+    _splitSideBySide = _readSplit(prefs, _kSplitSideBySide);
     _resumeLastPlayed = prefs.getBool(_kResumeLast) ?? true;
     _downloadQuality =
         DownloadQuality.fromName(prefs.getString(_kDownloadQuality));
@@ -186,17 +195,37 @@ class SettingsService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Persists both splits. Called when a drag ends rather than on every
-  /// frame of it: a drag emits dozens of updates and none of the
-  /// intermediate ones are worth a write.
+  /// Persists whichever splits the user has actually set. Called when a
+  /// drag ends rather than on every frame of it: a drag emits dozens of
+  /// updates and none of the intermediate ones are worth a write.
+  ///
+  /// An axis the user has never touched stays unwritten, so dragging in
+  /// portrait does not quietly decide the landscape split too.
   Future<void> commitSplit() async {
-    await _prefs?.setDouble(_kSplitStacked, _splitStacked);
-    await _prefs?.setDouble(_kSplitSideBySide, _splitSideBySide);
+    final stacked = _splitStacked;
+    final sideBySide = _splitSideBySide;
+    if (stacked != null) await _prefs?.setDouble(_kSplitStacked, stacked);
+    if (sideBySide != null) {
+      await _prefs?.setDouble(_kSplitSideBySide, sideBySide);
+    }
   }
 
-  static double _readSplit(SharedPreferences prefs, String key, double fallback) {
+  /// Hands an axis back to the video, which is what the divider's
+  /// double-tap reset now means.
+  Future<void> clearSplit(Axis axis) async {
+    if (axis == Axis.vertical) {
+      _splitStacked = null;
+      await _prefs?.remove(_kSplitStacked);
+    } else {
+      _splitSideBySide = null;
+      await _prefs?.remove(_kSplitSideBySide);
+    }
+    notifyListeners();
+  }
+
+  static double? _readSplit(SharedPreferences prefs, String key) {
     final stored = prefs.getDouble(key);
-    if (stored == null || !stored.isFinite) return fallback;
+    if (stored == null || !stored.isFinite) return null;
     return stored.clamp(0.05, 0.95);
   }
 
