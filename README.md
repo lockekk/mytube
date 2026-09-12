@@ -34,8 +34,8 @@ Runs on **Android**, **Linux** and **macOS**.
   what you're done with. Drag the divider between the player and the
   queue to give either one more room.
 - **Reclaim space.** See exactly how much the downloads are using, clear
-  leftovers from cancelled downloads, or delete everything at once — the
-  queue survives, so anything you delete can be fetched again later.
+  leftovers from cancelled downloads, or delete everything at once —
+  files and queue together, so the space stays reclaimed.
 
 ## Using it
 
@@ -62,8 +62,9 @@ playback stops when it expires. Hold a duration to change what it is.
 
 **Free up space.** Settings → Storage shows what the downloads are using.
 *Clear leftovers* removes files nothing in the queue points at.
-*Delete all downloads* clears the lot and puts every entry back to
-waiting.
+*Delete downloads and queue* removes every file and empties the queue
+with them — otherwise the entries go straight back to waiting and the
+downloads you just deleted start again.
 
 ## Installing
 

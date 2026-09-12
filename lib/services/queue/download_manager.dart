@@ -218,20 +218,20 @@ class DownloadManager extends ChangeNotifier {
   }
 
   /// Re-queues every item whose file is gone, after a cache clear.
-  Future<void> markAllUnfetched() async {
-    for (final item in _items) {
-      if (item.state == ItemState.downloading) continue;
-      item
-        ..filePath = null
-        ..fileSizeBytes = null
-        ..audioOnlyFile = false
-        ..positionSeconds = 0
-        ..progress = 0
-        ..state = ItemState.queued;
-    }
+  /// Empties the queue: every entry gone, nothing left to fetch.
+  ///
+  /// This used to put each entry back to queued instead, which handed the
+  /// whole list straight back to [_pump] -- so deleting the downloads to
+  /// reclaim space started fetching every one of them again, and reclaimed
+  /// nothing. Clearing space has to end with the space cleared.
+  ///
+  /// Cancel first: [_cancelCurrent] puts the item it stops back in the
+  /// queue, so a clear before it would leave that one entry behind.
+  Future<void> clearAll() async {
+    await _cancelCurrent();
+    _items.clear();
     notifyListeners();
-    _scheduleSave();
-    unawaited(_pump());
+    await flush();
   }
 
   void setPaused(bool paused) {

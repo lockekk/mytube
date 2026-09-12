@@ -99,8 +99,11 @@ class _SettingsPageState extends State<SettingsPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete all downloads?'),
-        content: const Text('The queue is kept; files can be fetched again.'),
+        title: const Text('Delete everything?'),
+        content: const Text(
+          'Every downloaded file is removed and the queue is emptied. '
+          'This cannot be undone.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -121,7 +124,7 @@ class _SettingsPageState extends State<SettingsPage> {
       await _services.player.stop();
       await _services.queue.cancelCurrent();
       final freed = await StorageService.instance.deleteAllMedia();
-      await _services.queue.markAllUnfetched();
+      await _services.queue.clearAll();
       return 'Freed ${StorageService.formatBytes(freed)}.';
     });
   }
@@ -288,7 +291,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 size: 18,
                 color: Theme.of(context).colorScheme.error,
               ),
-              title: const Text('Delete all downloads'),
+              title: const Text('Delete downloads and queue'),
               trailing: TextButton(
                 onPressed: _busy ? null : _clearAll,
                 child: Text(
