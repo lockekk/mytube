@@ -8,10 +8,10 @@ import '../core/debug_logger.dart';
 
 /// Finds the `yt-dlp` and `ffmpeg` executables the desktop backend spawns.
 ///
-/// Two sources, in priority order: a copy this app downloaded into its own
-/// support directory, then whatever is on `PATH`. The managed copy wins so
-/// an in-app update never has to write to a system location the user
-/// installed themselves.
+/// Three sources, in priority order: a copy this app downloaded into its own
+/// support directory, then whatever is on `PATH`, then the standard install
+/// locations. The managed copy wins so an in-app update never has to write
+/// to a system location the user installed themselves.
 class DesktopTools {
   static const _tag = 'DesktopTools';
 
@@ -51,7 +51,37 @@ class DesktopTools {
     final exe = Platform.isWindows ? '$name.exe' : name;
     final managedPath = p.join(managed.path, exe);
     if (await File(managedPath).exists()) return managedPath;
-    return _onPath(exe);
+    return await _onPath(exe) ?? await _wellKnown(exe);
+  }
+
+  /// Where package managers put binaries, checked when `PATH` comes up
+  /// empty. A GUI app launched from Finder or a desktop launcher inherits
+  /// none of the shell profile that puts these on `PATH`, so `which` finds
+  /// nothing even though the tool is installed and the same build started
+  /// from a terminal resolves it. Without this, ffmpeg reads as missing and
+  /// downloads fall back to a pre-merged stream YouTube often no longer
+  /// serves at all - which surfaces as "Requested format is not available",
+  /// not as anything pointing at ffmpeg.
+  static List<String> get _wellKnownDirs {
+    if (Platform.isMacOS) {
+      // Apple silicon Homebrew, Intel Homebrew, then MacPorts.
+      return const ['/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin'];
+    }
+    if (Platform.isLinux) {
+      return const ['/usr/local/bin', '/usr/bin', '/bin', '/snap/bin'];
+    }
+    return const [];
+  }
+
+  Future<String?> _wellKnown(String exe) async {
+    for (final dir in _wellKnownDirs) {
+      final candidate = p.join(dir, exe);
+      if (await File(candidate).exists()) {
+        DebugLogger.log(_tag, 'found $exe off PATH at $candidate');
+        return candidate;
+      }
+    }
+    return null;
   }
 
   /// Asks the shell where [exe] lives. `which` exits non-zero when the
