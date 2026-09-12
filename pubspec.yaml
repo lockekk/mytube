@@ -31,6 +31,10 @@ dependencies:
   # current toolchain does not provide.
   receive_sharing_intent: 1.8.1
 
+  # The app's own version, read from the installed package rather than
+  # kept in a constant that would drift from pubspec.
+  package_info_plus: ^10.2.1
+
   path: ^1.9.1
   path_provider: ^2.1.5
   shared_preferences: ^2.5.5

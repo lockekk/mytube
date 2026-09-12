@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/queue_item.dart';
 import '../../services/core/app_services.dart';
+import '../../services/core/debug_logger.dart';
 import '../../services/ytdlp/ytdlp_backend.dart';
 import '../../services/storage/storage_service.dart';
 import '../../services/ytdlp/ytdlp_status.dart';
@@ -255,6 +260,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
             ),
+
+            const _SectionHeader('About'),
+            const _AboutFooter(),
           ],
         ),
       ),
@@ -379,6 +387,77 @@ class _SettingSwitch extends StatelessWidget {
           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
       ),
+    );
+  }
+}
+
+/// The app's own version and where it comes from.
+///
+/// The version is read from the installed package rather than written
+/// down here: a constant in the source would be one more thing to
+/// remember at release time, and would be wrong the first time anybody
+/// forgot.
+class _AboutFooter extends StatefulWidget {
+  const _AboutFooter();
+
+  @override
+  State<_AboutFooter> createState() => _AboutFooterState();
+}
+
+class _AboutFooterState extends State<_AboutFooter> {
+  static const _repo = 'https://github.com/lockekk/mytube';
+
+  String? _version;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_readVersion());
+  }
+
+  Future<void> _readVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (!mounted) return;
+      setState(() => _version = '${info.version} (${info.buildNumber})');
+    } catch (e) {
+      DebugLogger.log('Settings', 'could not read the app version: $e');
+    }
+  }
+
+  Future<void> _openRepo() async {
+    final opened = await launchUrl(
+      Uri.parse(_repo),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open the browser.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          leading: const Icon(LucideIcons.info, size: 18),
+          title: const Text('MyTube'),
+          // Dash until it arrives, rather than a blank that reads as a
+          // missing value: the lookup is a platform call and takes a
+          // frame or two.
+          subtitle: Text(_version == null ? '—' : 'Version $_version'),
+        ),
+        ListTile(
+          leading: const Icon(LucideIcons.github, size: 18),
+          title: const Text('Source code'),
+          subtitle: const Text(_repo),
+          trailing: const Icon(LucideIcons.externalLink, size: 16),
+          onTap: _openRepo,
+        ),
+      ],
     );
   }
 }

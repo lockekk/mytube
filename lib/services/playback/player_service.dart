@@ -40,6 +40,14 @@ class PlayerService extends ChangeNotifier {
     ),
   );
 
+  /// True while a file is being opened and seeked into place.
+  ///
+  /// mpv reports position 0 for a freshly opened file, before the seek
+  /// that puts it where the user left off. Those zeroes must not reach
+  /// the queue: written back as the item's resume point, they erase the
+  /// very thing the open is about to restore.
+  bool _opening = false;
+
   /// True when the pause was Android's idea rather than the user's.
   /// Only such a pause is picked back up when the interruption ends; a
   /// deliberate one stays put however the focus moves afterwards.
@@ -111,7 +119,9 @@ class PlayerService extends ChangeNotifier {
     _subs.add(player.stream.position.listen((value) {
       _position = value;
       final item = _current;
-      if (item != null) _queue.rememberPosition(item.id, value.inSeconds);
+      if (item != null && !_opening) {
+        _queue.rememberPosition(item.id, value.inSeconds);
+      }
       // Deliberately not _publish(). The media session extrapolates
       // position from the last update, its timestamp and the speed, so
       // a steady tick tells it nothing it cannot work out — and every
@@ -205,16 +215,28 @@ class PlayerService extends ChangeNotifier {
     onCurrentChanged?.call(item.id);
     notifyListeners();
 
-    await player.open(Media(path), play: false);
-    await _applyVideoTrack();
+    // Read before the open, not after: opening starts the position
+    // stream at zero, and the listener writes what it reports straight
+    // into the item — so by the time open() returns, the resume point
+    // this line is after can already have been overwritten with zero.
     // A resume point within a couple of seconds of the end means the item
     // was finished, not interrupted; starting there would replay nothing.
     final start = item.positionSeconds;
-    if (resume && start > 2) {
-      await player.seek(Duration(seconds: start));
-      // open() reports zero until it has decoded, and a restored item
-      // never plays, so nothing else would correct the scrubber.
-      _position = Duration(seconds: start);
+
+    _opening = true;
+    try {
+      await player.open(Media(path), play: false);
+      await _applyVideoTrack();
+      if (resume && start > 2) {
+        await player.seek(Duration(seconds: start));
+        // open() reports zero until it has decoded, and a restored item
+        // never plays, so nothing else would correct the scrubber.
+        _position = Duration(seconds: start);
+      }
+    } finally {
+      // Only now is the player where the item says it is, so position
+      // reports mean something again.
+      _opening = false;
     }
     if (autoPlay) await play();
     _publish();
