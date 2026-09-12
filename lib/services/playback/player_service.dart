@@ -446,6 +446,27 @@ class PlayerService extends ChangeNotifier {
     _publish();
   }
 
+  /// Stops playback and lets go of the file behind it.
+  ///
+  /// [stop] only pauses, which leaves mpv holding the media open. On a
+  /// POSIX filesystem an unlinked file survives as long as someone holds
+  /// a handle to it, so deleting the downloads while an item was loaded
+  /// reported space it had not actually released -- and left the player
+  /// playing an item that was no longer in the queue or on disk.
+  ///
+  /// Anything that removes the file under the player wants this, not
+  /// [stop].
+  Future<void> unload() async {
+    await stop();
+    await player.stop();
+    _current = null;
+    _videoVisible = true;
+    _position = Duration.zero;
+    _duration = Duration.zero;
+    onCurrentChanged?.call(null);
+    _publish();
+  }
+
   Future<void> skipToNext() async {
     final next = _neighbour(1);
     if (next != null) await playItem(next);

@@ -119,9 +119,10 @@ class _SettingsPageState extends State<SettingsPage> {
     if (confirmed != true) return;
 
     await _runBusy(() async {
-      // Stop first: deleting the file underneath a playing item leaves
-      // the player holding a handle to something that no longer exists.
-      await _services.player.stop();
+      // Unload, not just stop: pausing keeps mpv's handle on the file, and
+      // an unlinked file that something still holds open goes on taking up
+      // the disk it was deleted to free.
+      await _services.player.unload();
       await _services.queue.cancelCurrent();
       final freed = await StorageService.instance.deleteAllMedia();
       await _services.queue.clearAll();
