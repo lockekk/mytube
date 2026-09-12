@@ -231,6 +231,11 @@ class DownloadManager extends ChangeNotifier {
     await _cancelCurrent();
     _items.clear();
     notifyListeners();
+    // Mark it owed before flushing. [flush] writes only what [_scheduleSave]
+    // has marked dirty, so clearing and flushing on its own emptied the list
+    // in memory and left every entry sitting in the queue file -- which the
+    // next launch read back and started downloading again.
+    _scheduleSave();
     await flush();
   }
 
