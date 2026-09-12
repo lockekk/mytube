@@ -15,7 +15,7 @@ import 'sleep_timer_sheet.dart';
 /// Subscribes to the player itself rather than relying on the caller to
 /// wrap it: as a const widget it can be handed an unchanged identity,
 /// and a parent's rebuild would then skip it entirely.
-class PlayerPane extends StatelessWidget {
+class PlayerPane extends StatefulWidget {
   const PlayerPane({
     super.key,
     required this.expand,
@@ -33,6 +33,91 @@ class PlayerPane extends StatelessWidget {
   final VoidCallback onToggleFullscreen;
 
   @override
+  State<PlayerPane> createState() => _PlayerPaneState();
+}
+
+class _PlayerPaneState extends State<PlayerPane> {
+  /// How long the controls stay up after the last touch. Long enough to
+  /// reach for a second one, short enough that the picture is not
+  /// half-covered for the rest of the video.
+  static const _linger = Duration(seconds: 3);
+
+  bool _controlsVisible = true;
+  Timer? _hideTimer;
+
+  /// The transitions worth reacting to. The player notifies on every
+  /// position tick, several times a second, so the handler compares
+  /// against these rather than acting on each one — restarting the
+  /// countdown that often would mean it never fires.
+  bool _wasPlaying = false;
+  bool _wasVideo = false;
+
+  AppServices? _services;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final services = ServicesScope.of(context);
+    if (identical(services, _services)) return;
+    _services?.player.removeListener(_onPlayerChanged);
+    _services = services;
+    services.player.addListener(_onPlayerChanged);
+    _wasPlaying = services.player.playing;
+    _wasVideo = services.player.videoVisible;
+    if (_wasPlaying) _scheduleHide();
+  }
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    _services?.player.removeListener(_onPlayerChanged);
+    super.dispose();
+  }
+
+  void _onPlayerChanged() {
+    final player = _services!.player;
+    final playing = player.playing;
+    final video = player.videoVisible;
+    if (playing == _wasPlaying && video == _wasVideo) return;
+    _wasPlaying = playing;
+    _wasVideo = video;
+
+    // Pausing is the moment the user wants the controls, and a still
+    // frame is not worth keeping clear of them. Playing starts the
+    // countdown again.
+    if (playing) {
+      _scheduleHide();
+    } else {
+      _hideTimer?.cancel();
+      if (!_controlsVisible) setState(() => _controlsVisible = true);
+    }
+  }
+
+  /// Starts the countdown, if there is anything to uncover. Nothing to
+  /// hide for while paused: the user is looking at a still frame, and
+  /// controls that vanished from it would only have to be summoned back.
+  void _scheduleHide() {
+    _hideTimer?.cancel();
+    final player = _services?.player;
+    if (player == null || !player.videoVisible || !player.playing) return;
+    _hideTimer = Timer(_linger, () {
+      if (mounted) setState(() => _controlsVisible = false);
+    });
+  }
+
+  /// A touch on the controls means they are in use, so the countdown
+  /// starts over rather than hiding them under the user's finger.
+  void _keepVisible() {
+    if (!_controlsVisible) setState(() => _controlsVisible = true);
+    _scheduleHide();
+  }
+
+  void _toggleControls() {
+    setState(() => _controlsVisible = !_controlsVisible);
+    if (_controlsVisible) _scheduleHide();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final services = ServicesScope.of(context);
     return ListenableBuilder(
@@ -48,33 +133,108 @@ class PlayerPane extends StatelessWidget {
 
     final scheme = Theme.of(context).colorScheme;
 
-    final surface = player.videoVisible
-        ? _VideoSurface(services: services, expand: expand)
-        : _AudioHeader(item: item, expand: expand);
-
     final controls = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         _Scrubber(services: services),
         _Transport(
           services: services,
-          fullscreen: fullscreen,
-          onToggleFullscreen: onToggleFullscreen,
+          fullscreen: widget.fullscreen,
+          onToggleFullscreen: widget.onToggleFullscreen,
         ),
       ],
     );
 
-    // The lock is applied by the screen, not here: it has to cover the
-    // queue as well as the transport, and its unlock button must sit
-    // outside whatever is being ignored.
+    if (!player.videoVisible) {
+      // Listening: nothing to uncover, and controls that faded out would
+      // leave an empty panel behind them. They stay where they are, in
+      // their own row under the header.
+      final surface = _AudioHeader(item: item, expand: widget.expand);
+      return Container(
+        color: widget.fullscreen ? Colors.black : scheme.surfaceContainerLow,
+        child: Column(
+          mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
+          children: [
+            if (widget.expand) Expanded(child: surface) else surface,
+            controls,
+          ],
+        ),
+      );
+    }
+
+    // Over the picture, not under it: a strip of controls below the
+    // video is a strip of video the user does not get, which is what
+    // stopped fullscreen from being full.
     return Container(
-      color: fullscreen ? Colors.black : scheme.surfaceContainerLow,
-      child: Column(
-        mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+      color: Colors.black,
+      child: Stack(
+        fit: widget.expand ? StackFit.expand : StackFit.loose,
         children: [
-          if (expand) Expanded(child: surface) else surface,
-          controls,
+          _VideoSurface(
+            services: services,
+            expand: widget.expand,
+            onTap: _toggleControls,
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: IgnorePointer(
+              ignoring: !_controlsVisible,
+              child: AnimatedOpacity(
+                opacity: _controlsVisible ? 1 : 0,
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOut,
+                child: Listener(
+                  behavior: HitTestBehavior.translucent,
+                  onPointerDown: (_) => _keepVisible(),
+                  child: _ControlScrim(child: controls),
+                ),
+              ),
+            ),
+          ),
         ],
+      ),
+    );
+  }
+}
+
+/// Ground for the controls to stand on once they are over the picture.
+///
+/// Drawn on the video, the theme's on-surface colours have no surface
+/// left: over a bright frame they simply disappear. The wash darkens
+/// just enough to read against without blacking out the bottom of the
+/// video, and the colours inside it are forced to white.
+class _ControlScrim extends StatelessWidget {
+  const _ControlScrim({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0x00000000), Color(0xB3000000)],
+        ),
+      ),
+      child: Padding(
+        // Room for the gradient to come up out of nothing, so the
+        // controls do not sit on a visible edge.
+        padding: const EdgeInsets.only(top: 32),
+        child: Theme(
+          data: theme.copyWith(
+            colorScheme: theme.colorScheme.copyWith(
+              onSurface: Colors.white,
+              onSurfaceVariant: Colors.white,
+            ),
+            iconTheme: const IconThemeData(color: Colors.white),
+          ),
+          child: child,
+        ),
       ),
     );
   }
@@ -83,15 +243,22 @@ class PlayerPane extends StatelessWidget {
 /// The picture, and the gestures on it.
 ///
 /// Follows what every video app on the phone already does: a single tap
-/// plays or pauses, a double tap on the left or right half steps back or
-/// forward. Fullscreen is deliberately *not* on tap any more — it has
-/// its own button in the transport, and on tap it meant every attempt
-/// to pause resized the screen instead.
+/// summons the controls or dismisses them, a double tap on the left or
+/// right half steps back or forward. Play and pause is the button under
+/// the finger once the controls are up — tapping the picture for it, as
+/// this used to, leaves no gesture to bring them back with.
 class _VideoSurface extends StatefulWidget {
-  const _VideoSurface({required this.services, required this.expand});
+  const _VideoSurface({
+    required this.services,
+    required this.expand,
+    required this.onTap,
+  });
 
   final AppServices services;
   final bool expand;
+
+  /// Shows the controls, or puts them away again.
+  final VoidCallback onTap;
 
   @override
   State<_VideoSurface> createState() => _VideoSurfaceState();
@@ -141,7 +308,7 @@ class _VideoSurfaceState extends State<_VideoSurface> {
         // Opaque so the letterboxing either side of the picture takes
         // taps too, rather than only the picture itself.
         behavior: HitTestBehavior.opaque,
-        onTap: widget.services.player.togglePlayPause,
+        onTap: widget.onTap,
         onDoubleTapDown: (details) => _tapAt = details.localPosition,
         onDoubleTap: () => _handleDoubleTap(constraints.maxWidth),
         child: Container(

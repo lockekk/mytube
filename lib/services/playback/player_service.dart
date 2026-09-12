@@ -378,12 +378,18 @@ class PlayerService extends ChangeNotifier {
     _publish();
   }
 
-  /// Stops playback and releases the screen lock, keeping the item loaded
-  /// so the sleep timer's stop is resumable.
+  /// Stops playback and releases the screen lock, keeping the item
+  /// loaded — and keeping its place.
+  ///
+  /// Deliberately does not rewind. A seek to zero is reported like any
+  /// other position, so the listener wrote that zero back as the item's
+  /// resume point: the sleep timer firing at 2am lost where the user
+  /// fell asleep, and so did anything else that stops playback,
+  /// including audio_service tearing its own service down when the app
+  /// is replaced. Stopping is not the same as starting again.
   Future<void> stop() async {
     _pausedByInterruption = false;
     await player.pause();
-    await player.seek(Duration.zero);
     await _focus.release();
     _releaseWakelock();
     _publish();
