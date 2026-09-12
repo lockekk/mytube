@@ -117,6 +117,22 @@ class _PlayerPaneState extends State<PlayerPane> {
     if (_controlsVisible) _scheduleHide();
   }
 
+  /// Pointer movement summons the controls and restarts the countdown.
+  ///
+  /// Tapping the picture is the phone gesture; on a desktop the pointer is
+  /// already the thing being moved, and a player whose controls can only be
+  /// recovered by clicking the video reads as broken. Cheap to call on every
+  /// move: [_keepVisible] only rebuilds when the controls were actually
+  /// hidden.
+  void _onHover() {
+    if (_controlsVisible && _hideTimer != null && _hideTimer!.isActive) {
+      // Already up with a live countdown - just push the deadline out.
+      _scheduleHide();
+      return;
+    }
+    _keepVisible();
+  }
+
   @override
   Widget build(BuildContext context) {
     final services = ServicesScope.of(context);
@@ -167,33 +183,40 @@ class _PlayerPaneState extends State<PlayerPane> {
     // stopped fullscreen from being full.
     return Container(
       color: Colors.black,
-      child: Stack(
-        fit: widget.expand ? StackFit.expand : StackFit.loose,
-        children: [
-          _VideoSurface(
-            services: services,
-            expand: widget.expand,
-            onTap: _toggleControls,
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: IgnorePointer(
-              ignoring: !_controlsVisible,
-              child: AnimatedOpacity(
-                opacity: _controlsVisible ? 1 : 0,
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOut,
-                child: Listener(
-                  behavior: HitTestBehavior.translucent,
-                  onPointerDown: (_) => _keepVisible(),
-                  child: _ControlScrim(child: controls),
+      child: MouseRegion(
+        onEnter: (_) => _onHover(),
+        onHover: (_) => _onHover(),
+        // Leaving the picture hands the countdown back to playback: it
+        // resumes hiding while playing, and stays put while paused.
+        onExit: (_) => _scheduleHide(),
+        child: Stack(
+          fit: widget.expand ? StackFit.expand : StackFit.loose,
+          children: [
+            _VideoSurface(
+              services: services,
+              expand: widget.expand,
+              onTap: _toggleControls,
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: IgnorePointer(
+                ignoring: !_controlsVisible,
+                child: AnimatedOpacity(
+                  opacity: _controlsVisible ? 1 : 0,
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  child: Listener(
+                    behavior: HitTestBehavior.translucent,
+                    onPointerDown: (_) => _keepVisible(),
+                    child: _ControlScrim(child: controls),
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -419,10 +442,9 @@ class _AudioHeader extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 'Audio only',
-                style: Theme.of(context)
-                    .textTheme
-                    .bodySmall
-                    ?.copyWith(color: scheme.onSurfaceVariant),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
               ),
             ],
           ),
@@ -431,7 +453,12 @@ class _AudioHeader extends StatelessWidget {
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(AppTheme.gutter, 12, AppTheme.gutter, 2),
+      padding: const EdgeInsets.fromLTRB(
+        AppTheme.gutter,
+        12,
+        AppTheme.gutter,
+        2,
+      ),
       child: Row(
         children: [
           Container(
@@ -453,17 +480,15 @@ class _AudioHeader extends StatelessWidget {
                   item.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodyMedium
-                      ?.copyWith(fontWeight: FontWeight.w600),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
                 ),
                 Text(
                   'Audio only',
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodySmall
-                      ?.copyWith(color: scheme.onSurfaceVariant),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
@@ -497,8 +522,10 @@ class _ScrubberState extends State<_Scrubber> {
   Widget build(BuildContext context) {
     final player = widget.services.player;
     final max = player.duration.inMilliseconds.toDouble();
-    final live =
-        player.position.inMilliseconds.clamp(0, player.duration.inMilliseconds);
+    final live = player.position.inMilliseconds.clamp(
+      0,
+      player.duration.inMilliseconds,
+    );
     final value = _dragMs ?? live.toDouble();
     final shown = Duration(milliseconds: value.round());
     final scheme = Theme.of(context).colorScheme;
@@ -517,8 +544,7 @@ class _ScrubberState extends State<_Scrubber> {
             // rejects max == min.
             value: max <= 0 ? 0 : value.clamp(0, max),
             max: max <= 0 ? 1 : max,
-            onChangeStart:
-                max <= 0 ? null : (v) => setState(() => _dragMs = v),
+            onChangeStart: max <= 0 ? null : (v) => setState(() => _dragMs = v),
             onChanged: max <= 0 ? null : (v) => setState(() => _dragMs = v),
             // One seek, on release. Seeking every tick of the drag made
             // the player chase the finger and never catch up.
@@ -540,10 +566,14 @@ class _ScrubberState extends State<_Scrubber> {
             children: [
               // Follows the thumb, so a drag reads out where it is
               // heading rather than where playback still is.
-              Text(formatRemaining(shown),
-                  style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
-              Text(formatRemaining(player.duration),
-                  style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+              Text(
+                formatRemaining(shown),
+                style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+              ),
+              Text(
+                formatRemaining(player.duration),
+                style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+              ),
             ],
           ),
         ),
@@ -596,8 +626,9 @@ class _Transport extends StatelessWidget {
                 ? Align(
                     alignment: Alignment.centerLeft,
                     child: IconButton(
-                      tooltip:
-                          player.videoVisible ? 'Listen only' : 'Show video',
+                      tooltip: player.videoVisible
+                          ? 'Listen only'
+                          : 'Show video',
                       visualDensity: VisualDensity.compact,
                       onPressed: () =>
                           player.setVideoVisible(!player.videoVisible),
@@ -675,7 +706,9 @@ class _Transport extends StatelessWidget {
                       '${player.rate}x',
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                          fontSize: 12, color: scheme.onSurfaceVariant),
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 ),
@@ -687,4 +720,3 @@ class _Transport extends StatelessWidget {
     );
   }
 }
-
