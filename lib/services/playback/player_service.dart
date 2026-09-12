@@ -9,6 +9,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
 import '../queue/download_manager.dart';
+import 'audio_focus.dart';
 
 /// Playback for the queue: one media_kit [Player] shared by every item,
 /// on every platform.
@@ -26,6 +27,23 @@ class PlayerService extends ChangeNotifier {
 
   final Player player = Player();
   late final VideoController videoController = VideoController(player);
+
+  late final AudioFocus _focus = AudioFocus(
+    onPause: _pauseForInterruption,
+    onResume: _resumeAfterInterruption,
+    onDuck: (quiet) => unawaited(
+      // 30% is the usual duck: still audible under a navigation prompt,
+      // quiet enough to hear the prompt over it.
+      player.setVolume(quiet ? 30 : 100).catchError(
+        (Object e) => DebugLogger.log(_tag, 'could not duck: $e'),
+      ),
+    ),
+  );
+
+  /// True when the pause was Android's idea rather than the user's.
+  /// Only such a pause is picked back up when the interruption ends; a
+  /// deliberate one stays put however the focus moves afterwards.
+  bool _pausedByInterruption = false;
 
   final _subs = <StreamSubscription<dynamic>>[];
 
@@ -198,7 +216,7 @@ class PlayerService extends ChangeNotifier {
       // never plays, so nothing else would correct the scrubber.
       _position = Duration(seconds: start);
     }
-    if (autoPlay) await player.play();
+    if (autoPlay) await play();
     _publish();
   }
 
@@ -240,7 +258,7 @@ class PlayerService extends ChangeNotifier {
     // pause before the screen went off must stay paused.
     if (!value && wasPlaying) {
       try {
-        await player.play();
+        await play();
       } catch (e) {
         DebugLogger.log(_tag, 'could not keep playing in background: $e');
       }
@@ -280,12 +298,43 @@ class PlayerService extends ChangeNotifier {
 
   Future<void> togglePlayPause() async {
     if (_current == null) return;
-    await player.playOrPause();
+    // Routed through this class's own play/pause rather than the
+    // player's toggle, so starting always claims the audio focus first.
+    if (_playing) {
+      await pause();
+    } else {
+      await play();
+    }
   }
 
-  Future<void> play() => player.play();
+  /// Starts playing, taking the audio focus first so whatever else is
+  /// making noise — YouTube, a podcast — stops rather than plays over
+  /// the top of this.
+  Future<void> play() async {
+    _pausedByInterruption = false;
+    await _focus.take();
+    await player.play();
+  }
 
-  Future<void> pause() => player.pause();
+  Future<void> pause() async {
+    // A pause of the user's own keeps the focus: they are expected back,
+    // and the notification's play button should not have to fight for it
+    // again. It is released when playback stops for good.
+    _pausedByInterruption = false;
+    await player.pause();
+  }
+
+  Future<void> _pauseForInterruption() async {
+    if (!_playing) return;
+    _pausedByInterruption = true;
+    await player.pause();
+  }
+
+  Future<void> _resumeAfterInterruption() async {
+    if (!_pausedByInterruption) return;
+    _pausedByInterruption = false;
+    await player.play();
+  }
 
   Future<void> seek(Duration to) async {
     final clamped = to < Duration.zero
@@ -310,8 +359,10 @@ class PlayerService extends ChangeNotifier {
   /// Stops playback and releases the screen lock, keeping the item loaded
   /// so the sleep timer's stop is resumable.
   Future<void> stop() async {
+    _pausedByInterruption = false;
     await player.pause();
     await player.seek(Duration.zero);
+    await _focus.release();
     _releaseWakelock();
     _publish();
   }
@@ -356,10 +407,12 @@ class PlayerService extends ChangeNotifier {
     final sleepHere = stopAtItemEnd?.call() ?? false;
     final next = (autoPlayNext && !sleepHere) ? _neighbour(1) : null;
     if (next == null) {
-      // Nothing more will play: let the screen sleep, and let a spent
-      // sleep timer clear itself rather than catching the next thing
-      // the user starts by hand.
+      // Nothing more will play: let the screen sleep, give the focus
+      // back to whatever was playing before, and let a spent sleep timer
+      // clear itself rather than catching the next thing the user
+      // starts by hand.
       _releaseWakelock();
+      unawaited(_focus.release());
       onPlaybackEnded?.call();
       _publish();
       return;
@@ -434,6 +487,7 @@ class PlayerService extends ChangeNotifier {
     _current = null;
     onCurrentChanged?.call(null);
     await player.stop();
+    await _focus.release();
     _releaseWakelock();
     _publish();
   }
@@ -445,6 +499,7 @@ class PlayerService extends ChangeNotifier {
     }
     _publishTimer?.cancel();
     unawaited(_stateChanges.close());
+    unawaited(_focus.release());
     unawaited(WakelockPlus.disable().catchError((Object _) {}));
     unawaited(player.dispose());
     super.dispose();
