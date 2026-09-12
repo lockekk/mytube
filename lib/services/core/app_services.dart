@@ -40,6 +40,7 @@ class AppServices {
 
   MyTubeAudioHandler? _audioHandler;
   ShareIntake? _shareIntake;
+
   /// Writes anything still owed whenever the app leaves the foreground.
   ///
   /// This is the only reliable moment to do it on Android: a
@@ -79,8 +80,9 @@ class AppServices {
     // same trick: desktop spawns the yt-dlp binary, Android drives a
     // Python runtime bundled in the APK because the platform forbids
     // exec'ing a downloaded binary.
-    final YtdlpBackend backend =
-        Platform.isAndroid ? YtdlpAndroidBackend() : YtdlpProcessBackend();
+    final YtdlpBackend backend = Platform.isAndroid
+        ? YtdlpAndroidBackend()
+        : YtdlpProcessBackend();
 
     final queue = DownloadManager(backend);
     final player = PlayerService(queue)
@@ -131,12 +133,15 @@ class AppServices {
     // round trip, and installing one is a download — neither should hold
     // the first frame. The queue runs on whatever yt-dlp is present now,
     // and picks up the newer one on the next item.
-    unawaited(services.ytdlp.refreshAndMaybeUpdate(
-      autoUpdate: settings.autoUpdateYtdlp,
-    ));
+    unawaited(
+      services.ytdlp.refreshAndMaybeUpdate(
+        autoUpdate: settings.autoUpdateYtdlp,
+      ),
+    );
 
     await queue.load();
-    await services._restoreLastPlayed();
+    // Restore is NOT done here. It has to happen after the first frame,
+    // with the video controller attached - see [restoreLastPlayed].
     await services._startShareIntake();
     services._watchLifecycle();
     return services;
@@ -145,10 +150,20 @@ class AppServices {
   /// Puts back whatever was playing when the app was last closed,
   /// loaded and seeked but paused.
   ///
+  /// Call this after the first frame, and only once the player's
+  /// [PlayerService.videoController] has been touched. A media_kit
+  /// [Player] opens with `vid=no` and it is attaching a VideoController
+  /// that sets `vid=auto`; a file opened before that attachment is
+  /// decoded without a video track at all. The audio plays and the
+  /// position advances, but mpv reports no video dimensions, so the
+  /// texture is never sized and the picture stays black for the whole
+  /// item. Restoring from boot() - before runApp, before any UI, and so
+  /// before the lazily built controller exists - did exactly that.
+  ///
   /// Runs after [queue.load] because the item has to exist to be found,
   /// and failures are swallowed: not restoring costs the user a tap,
   /// while throwing here would cost them the app.
-  Future<void> _restoreLastPlayed() async {
+  Future<void> restoreLastPlayed() async {
     if (!settings.resumeLastPlayed) return;
     final id = settings.lastPlayedId;
     if (id == null) return;
@@ -251,8 +266,7 @@ class ServicesScope extends InheritedWidget {
   final AppServices services;
 
   static AppServices of(BuildContext context) {
-    final scope =
-        context.dependOnInheritedWidgetOfExactType<ServicesScope>();
+    final scope = context.dependOnInheritedWidgetOfExactType<ServicesScope>();
     assert(scope != null, 'No ServicesScope above this widget');
     return scope!.services;
   }

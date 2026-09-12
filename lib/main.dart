@@ -30,6 +30,17 @@ Future<void> main() async {
       try {
         final services = await AppServices.boot();
         runApp(MyTubeApp(services: services));
+
+        // After the first frame, not before it. Two things have to be true
+        // for a restored item to come back with a picture, and boot() can
+        // satisfy neither: the video controller must be attached, because a
+        // media_kit Player opens with `vid=no` until it is, and attaching it
+        // waits for a frame - which cannot be drawn until startup finishes.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          // Touching it builds it, which is what sets `vid=auto`.
+          services.player.videoController;
+          unawaited(services.restoreLastPlayed());
+        });
       } catch (e, s) {
         DebugLogger.error('startup', e, s);
         runApp(StartupFailureApp(error: e, stack: s));
