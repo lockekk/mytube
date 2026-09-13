@@ -37,7 +37,6 @@ TASKS=(
   "macos:run on macOS"
   "android:run on a connected Android device"
   "apk:build the release APK (arm64)"
-  "linux-build:build the Linux bundle as a tarball"
   "appimage:build a Linux AppImage"
   "deb:build a Linux .deb package"
   "macos-build:build the macOS app as a dmg"
@@ -70,12 +69,6 @@ case "${1:-menu}" in
     # Gradle plugin overwrites abiFilters from --target-platform.)
     flutter build apk --release --target-platform android-arm64
     finalize build/app/outputs/flutter-apk/app-release.apk android apk arm64
-    ;;
-
-  linux-build)
-    flutter build linux --release
-    tar -czf build/linux-bundle.tar.gz -C build/linux/x64/release/bundle .
-    finalize build/linux-bundle.tar.gz linux tar.gz x64
     ;;
 
   appimage)

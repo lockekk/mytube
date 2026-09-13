@@ -106,12 +106,12 @@ jobs:
       - name: flutter pub get
         run: flutter pub get
 
-      - name: build Linux bundle
-        run: ./run_task.sh linux-build
+      - name: build Linux package
+        run: ./run_task.sh deb
 
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-bundle
-          path: build/outputs/*.tar.gz
+          name: linux-deb
+          path: build/outputs/*.deb
           if-no-files-found: error
           retention-days: 14

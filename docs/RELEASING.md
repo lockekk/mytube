@@ -110,7 +110,8 @@ publishing.
 
 ## Local builds
 
-`./run_task.sh` with no arguments lists every task. `apk`, `linux-build`
-and `macos-build` all write to `build/outputs/` using the same naming as
-CI. A local build with no `android/key.properties` falls back to the
-debug key: fine for testing on your own device, not for handing out.
+`./run_task.sh` with no arguments lists every task. `apk`, `appimage`,
+`deb` and `macos-build` all write to `build/outputs/` using the same
+naming as CI. A local build with no `android/key.properties` falls back
+to the debug key: fine for testing on your own device, not for handing
+out.

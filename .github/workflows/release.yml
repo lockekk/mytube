@@ -73,12 +73,10 @@ jobs:
       - name: flutter pub get
         run: flutter pub get
 
-      # Three Linux artifacts: the AppImage runs anywhere, the .deb
-      # integrates with apt on Debian/Ubuntu, and the tarball is the
-      # fallback for neither.
+      # Two Linux artifacts: the AppImage runs anywhere, and the .deb
+      # integrates with apt on Debian/Ubuntu.
       - name: build Linux packages
         run: |
-          ./run_task.sh linux-build
           ./run_task.sh appimage
           ./run_task.sh deb
 
@@ -86,7 +84,6 @@ jobs:
         with:
           name: release-linux
           path: |
-            build/outputs/*.tar.gz
             build/outputs/*.AppImage
             build/outputs/*.deb
           if-no-files-found: error
