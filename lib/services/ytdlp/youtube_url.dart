@@ -1,3 +1,26 @@
+/// What a link points at, judged from its shape alone.
+///
+/// The distinction that matters to the queue is one-video versus
+/// many-videos: an item holds a single file, so a link that expands to a
+/// whole playlist or channel needs handling of its own rather than being
+/// queued as though it were a video.
+enum LinkKind {
+  /// Exactly one video. A `list=` alongside it is context, not content —
+  /// [YoutubeUrl.canonicalize] drops it, and yt-dlp's `--no-playlist`
+  /// would ignore it regardless.
+  video,
+
+  /// A playlist, mix or radio: many videos, none of them singled out.
+  playlist,
+
+  /// A channel, or one of its tabs. Also many videos.
+  channel,
+
+  /// Not recognisably YouTube, so the shape says nothing. See
+  /// [YoutubeUrl.kindOf] for why that is an answer rather than a refusal.
+  unknown,
+}
+
 /// Normalises the URLs the YouTube share sheet hands over.
 ///
 /// A share carries tracking cruft (`?si=`, `&feature=share`) and one of
@@ -11,6 +34,10 @@ class YoutubeUrl {
   /// The 11-character YouTube id: letters, digits, dash, underscore.
   static final _idShape = RegExp(r'^[A-Za-z0-9_-]{11}$');
 
+  /// First path segment of a channel page. `/@handle` is the modern
+  /// spelling; these are the older ones YouTube still serves.
+  static const _channelRoots = {'c', 'channel', 'user'};
+
   /// Pulls the first http(s) URL out of shared text. YouTube shares a
   /// caption plus the link ("Watch this video ... https://youtu.be/xyz"),
   /// so the whole payload is rarely a bare URL.
@@ -22,7 +49,7 @@ class YoutubeUrl {
   static String? videoIdOf(String url) {
     final uri = Uri.tryParse(url.trim());
     if (uri == null) return null;
-    final host = uri.host.toLowerCase().replaceFirst(RegExp(r'^(www|m)\.'), '');
+    final host = _hostOf(uri);
     final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
 
     if (host == 'youtu.be') {
@@ -44,10 +71,53 @@ class YoutubeUrl {
     return null;
   }
 
+  /// What [url] points at, as far as its shape can say.
+  ///
+  /// A pure string read — no network — so it is cheap enough to run on
+  /// every share. It is decisive for YouTube, which is the traffic this
+  /// app actually sees.
+  ///
+  /// Every other site answers [LinkKind.unknown] rather than a guess: a
+  /// Vimeo or SoundCloud link is as likely to be one track as a set, and
+  /// only asking yt-dlp (`--flat-playlist`) could settle it. Callers
+  /// should read unknown as "queue it and see", which is what the app did
+  /// before this existed.
+  static LinkKind kindOf(String url) {
+    // A watch URL that also carries `list=` is a video first: the id names
+    // one video, and that is the one the user shared.
+    if (videoIdOf(url) != null) return LinkKind.video;
+
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null) return LinkKind.unknown;
+    final host = _hostOf(uri);
+    if (host != 'youtube.com' &&
+        host != 'music.youtube.com' &&
+        host != 'youtu.be') {
+      return LinkKind.unknown;
+    }
+
+    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    final first = segments.isEmpty ? '' : segments.first;
+
+    if (first == 'playlist') return LinkKind.playlist;
+    // `watch?list=…` with no `v=`, or a `youtu.be` link whose id was
+    // unusable: YouTube opens both at whatever the list starts with, and
+    // yt-dlp walks the whole list because `--no-playlist` only breaks the
+    // tie on URLs that name a video too.
+    if (uri.queryParameters['list'] != null) return LinkKind.playlist;
+    if (first.startsWith('@') || _channelRoots.contains(first)) {
+      return LinkKind.channel;
+    }
+    return LinkKind.unknown;
+  }
+
   /// A canonical `https://www.youtube.com/watch?v=<id>` when [url] is a
   /// recognisable YouTube link, otherwise [url] trimmed and unchanged.
   static String canonicalize(String url) {
     final id = videoIdOf(url);
     return id == null ? url.trim() : 'https://www.youtube.com/watch?v=$id';
   }
+
+  static String _hostOf(Uri uri) =>
+      uri.host.toLowerCase().replaceFirst(RegExp(r'^(www|m)\.'), '');
 }

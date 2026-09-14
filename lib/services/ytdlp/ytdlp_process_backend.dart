@@ -8,6 +8,7 @@ import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
 import 'desktop_tools.dart';
 import 'merged_progress.dart';
+import 'playlist_probe.dart';
 import 'ytdlp_backend.dart';
 
 /// Desktop yt-dlp: spawns the real binary as a child process and reads its
@@ -217,6 +218,49 @@ class YtdlpProcessBackend implements YtdlpBackend {
         process?.kill();
       },
     );
+  }
+
+  @override
+  Future<PlaylistInfo> expand(String url) async {
+    final tools = DesktopTools.instance;
+    await tools.resolve();
+    final bin = tools.ytdlpPath;
+    if (bin == null) {
+      throw const YtdlpException('yt-dlp not found on this system');
+    }
+
+    const limit = YtdlpBackend.maxPlaylistEntries;
+    final args = PlaylistProbe.args(url: url, limit: limit);
+    DebugLogger.log(_tag, 'expand: $bin ${args.join(' ')}');
+
+    // Not Process.start: a flat listing is a few hundred short lines and
+    // arrives as a burst at the end, so there is no progress to stream
+    // and nothing to gain from parsing it incrementally.
+    final proc = await Process.run(bin, args, stdoutEncoding: utf8,
+        stderrEncoding: utf8);
+    final info = PlaylistProbe.parse(
+      proc.stdout as String? ?? '',
+      fallbackTitle: url,
+      limit: limit,
+    );
+
+    // `--ignore-errors` makes a non-zero exit routine: a playlist with
+    // one private video in it still listed the other forty. The exit code
+    // only decides anything when nothing came back at all.
+    if (info.isEmpty) {
+      final stderr = (proc.stderr as String? ?? '').trim();
+      final tail = stderr.isEmpty
+          ? <String>[]
+          : stderr.split('\n').map((l) => l.trim()).toList();
+      throw YtdlpException(
+        tail.isEmpty ? 'Nothing in that playlist.' : tail.last,
+        upgradeSuggested: _looksUpgradeFixable(tail),
+      );
+    }
+
+    DebugLogger.log(_tag,
+        'expand: ${info.entries.length} entries, truncated=${info.truncated}');
+    return info;
   }
 
   static List<String> _buildArgs({

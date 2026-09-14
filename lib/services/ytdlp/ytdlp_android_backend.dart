@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
 import 'merged_progress.dart';
+import 'playlist_probe.dart';
 import 'ytdlp_backend.dart';
 
 /// Android yt-dlp, running in-process.
@@ -61,6 +62,36 @@ class YtdlpAndroidBackend implements YtdlpBackend {
   Future<String> update() async {
     final status = await _method.invokeMethod<String>('update');
     return status ?? 'Update finished.';
+  }
+
+  @override
+  Future<PlaylistInfo> expand(String url) async {
+    const limit = YtdlpBackend.maxPlaylistEntries;
+    try {
+      final out = await _method.invokeMethod<String>('expand', {
+        'url': url,
+        // Kotlin runs yt-dlp; this side keeps the template and the parse,
+        // so both platforms read a playlist entry the same way.
+        'template': PlaylistProbe.template,
+        'limit': limit,
+      });
+      final info = PlaylistProbe.parse(
+        out ?? '',
+        fallbackTitle: url,
+        limit: limit,
+      );
+      if (info.isEmpty) {
+        throw const YtdlpException('Nothing in that playlist.');
+      }
+      DebugLogger.log(_tag,
+          'expand: ${info.entries.length} entries, truncated=${info.truncated}');
+      return info;
+    } on PlatformException catch (e) {
+      throw YtdlpException(
+        e.message ?? 'Could not read that playlist.',
+        upgradeSuggested: e.code == 'upgrade_suggested',
+      );
+    }
   }
 
   @override

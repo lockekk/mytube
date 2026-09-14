@@ -217,15 +217,26 @@ class AppServices {
   Future<void> _acceptSharedUrl(String payload) async {
     final result = await queue.add(payload);
     final item = result.item;
-    if (result.outcome == AddOutcome.added && item != null) {
-      // A share carries no mode of its own, so it takes the default the
-      // user set in Settings.
-      item.mode = settings.defaultMode;
-      shareFeedback.value = 'Queued: ${item.title}';
-    } else if (result.outcome == AddOutcome.duplicate) {
-      shareFeedback.value = 'Already in the queue.';
-    } else {
-      shareFeedback.value = 'That share had no link in it.';
+    switch (result.outcome) {
+      case AddOutcome.added:
+        if (item != null) {
+          // A share carries no mode of its own, so it takes the default
+          // the user set in Settings.
+          item.mode = settings.defaultMode;
+          shareFeedback.value = 'Queued: ${item.title}';
+        }
+      case AddOutcome.duplicate:
+        shareFeedback.value = 'Already in the queue.';
+      case AddOutcome.playlist:
+        // Nothing is queued yet — a shared playlist still has to be put
+        // to the user. It waits here rather than in a callback for the
+        // same reason the feedback above does: a share can land before
+        // any page exists to ask.
+        pendingPlaylist.value = result.playlist;
+      case AddOutcome.failed:
+        shareFeedback.value = result.message ?? 'Could not read that link.';
+      case AddOutcome.rejected:
+        shareFeedback.value = 'That share had no link in it.';
     }
   }
 
@@ -234,7 +245,14 @@ class AppServices {
   /// before any page is mounted.
   final shareFeedback = ValueNotifier<String?>(null);
 
+  /// A shared playlist waiting on the user's yes. The home page clears it
+  /// once it has asked.
+  final pendingPlaylist = ValueNotifier<PlaylistInfo?>(null);
+
   /// Adds a URL typed or pasted in the app, applying the default mode.
+  ///
+  /// A playlist link comes back as [AddOutcome.playlist] with nothing
+  /// queued; the caller confirms it and then calls [addPlaylist].
   Future<AddResult> addUrl(String url, {PlaybackMode? mode}) async {
     final result = await queue.add(url);
     final item = result.item;
@@ -244,6 +262,13 @@ class AppServices {
     return result;
   }
 
+  /// Queues the entries of a playlist the user has accepted.
+  Future<AddAllResult> addPlaylist(
+    List<PlaylistEntry> entries, {
+    PlaybackMode? mode,
+  }) =>
+      queue.addAll(entries, mode: mode ?? settings.defaultMode);
+
   Future<void> dispose() async {
     ytdlp.dispose();
     await _shareIntake?.dispose();
@@ -252,6 +277,7 @@ class AppServices {
     sleepTimer.dispose();
     queue.dispose();
     shareFeedback.dispose();
+    pendingPlaylist.dispose();
   }
 }
 

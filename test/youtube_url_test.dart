@@ -54,6 +54,69 @@ void main() {
     });
   });
 
+  group('kindOf', () {
+    test('a video stays a video even when a playlist rides along', () {
+      const urls = [
+        'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+        'https://www.youtube.com/watch?v=jNQXAC9IVRw&list=PLbpi6ZahtOH4Ln',
+        'https://youtu.be/jNQXAC9IVRw?list=PLbpi6ZahtOH4Ln&index=3',
+        'https://www.youtube.com/shorts/jNQXAC9IVRw',
+        'https://music.youtube.com/watch?v=jNQXAC9IVRw&list=RDAMVMjNQXAC',
+      ];
+      for (final url in urls) {
+        expect(YoutubeUrl.kindOf(url), LinkKind.video, reason: url);
+      }
+    });
+
+    test('names the link shapes that expand to many videos', () {
+      const urls = [
+        // No video is singled out, so `--no-playlist` has no tie to break
+        // and yt-dlp would walk the whole list.
+        'https://www.youtube.com/playlist?list=PLbpi6ZahtOH4Ln',
+        'https://music.youtube.com/playlist?list=OLAK5uy_kLm',
+        'https://www.youtube.com/watch?list=PLbpi6ZahtOH4Ln',
+      ];
+      for (final url in urls) {
+        expect(YoutubeUrl.kindOf(url), LinkKind.playlist, reason: url);
+      }
+    });
+
+    test('reads every channel spelling YouTube still serves', () {
+      const urls = [
+        'https://www.youtube.com/@veritasium',
+        'https://www.youtube.com/@veritasium/videos',
+        'https://www.youtube.com/c/Veritasium',
+        'https://www.youtube.com/channel/UCHnyfMqiRRG1u-2MsSQLbXA',
+        'https://www.youtube.com/user/1veritasium',
+      ];
+      for (final url in urls) {
+        expect(YoutubeUrl.kindOf(url), LinkKind.channel, reason: url);
+      }
+    });
+
+    test('a channel tab named like a video path is still a channel', () {
+      // `/shorts/<id>` is a video; `/@name/shorts` is a tab full of them.
+      expect(
+        YoutubeUrl.kindOf('https://www.youtube.com/@veritasium/shorts'),
+        LinkKind.channel,
+      );
+    });
+
+    test('declines to guess at sites whose shapes it does not know', () {
+      // yt-dlp takes hundreds of sites and any of these may well be one
+      // track. Only a probe could say, so the shape read stays silent.
+      const urls = [
+        'https://vimeo.com/22439234',
+        'https://soundcloud.com/artist/sets/an-album',
+        'https://www.youtube.com/feed/subscriptions',
+        'not a url',
+      ];
+      for (final url in urls) {
+        expect(YoutubeUrl.kindOf(url), LinkKind.unknown, reason: url);
+      }
+    });
+  });
+
   group('firstUrlIn', () {
     test('pulls the link out of the caption YouTube shares with it', () {
       expect(

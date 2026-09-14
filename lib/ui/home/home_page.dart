@@ -7,6 +7,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import '../../models/queue_item.dart';
 import '../../services/core/app_services.dart';
 import '../../services/queue/download_manager.dart';
+import '../../services/ytdlp/ytdlp_backend.dart';
 import '../player/player_pane.dart';
 import '../player/sleep_timer_sheet.dart';
 import '../settings/settings_page.dart';
@@ -37,9 +38,17 @@ class _HomePageState extends State<HomePage> {
   /// and catches the keyboard on a stray tap.
   bool _adding = false;
 
+  /// True while a link is being expanded. Reading a playlist is a
+  /// network round trip, so the bar has to say something is happening or
+  /// the user taps Add again and again.
+  bool _busy = false;
+
   /// The share-feedback notifier, kept so [dispose] can detach without
   /// touching the widget tree.
   ValueNotifier<String?>? _feedback;
+
+  /// Same, for playlists shared in from another app.
+  ValueNotifier<PlaylistInfo?>? _playlistPrompt;
 
   /// Null while the backend check is in flight, so the setup banner does
   /// not flash on every launch before yt-dlp has been located.
@@ -59,12 +68,16 @@ class _HomePageState extends State<HomePage> {
       // the notifier has to be reachable without the context by then.
       _feedback = _services.shareFeedback
         ..addListener(_onShareFeedback);
+      _drainPendingPlaylist();
+      _playlistPrompt = _services.pendingPlaylist
+        ..addListener(_onPendingPlaylist);
     });
   }
 
   @override
   void dispose() {
     _feedback?.removeListener(_onShareFeedback);
+    _playlistPrompt?.removeListener(_onPendingPlaylist);
     _urlController.dispose();
     if (Platform.isAndroid || Platform.isIOS) {
       // Otherwise the device is left immersive, or stuck in whatever
@@ -98,6 +111,18 @@ class _HomePageState extends State<HomePage> {
     if (message == null) return;
     _services.shareFeedback.value = null;
     _toast(message);
+  }
+
+  void _onPendingPlaylist() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _drainPendingPlaylist());
+  }
+
+  Future<void> _drainPendingPlaylist() async {
+    if (!mounted) return;
+    final info = _services.pendingPlaylist.value;
+    if (info == null) return;
+    _services.pendingPlaylist.value = null;
+    await _resolvePlaylist(info);
   }
 
   void _toggleAdding() {
@@ -150,9 +175,13 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _addFromField() async {
     final text = _urlController.text.trim();
-    if (text.isEmpty) return;
+    // A playlist link can take seconds to read. Without this guard a
+    // second Enter starts a second probe of the same URL.
+    if (text.isEmpty || _busy) return;
+    setState(() => _busy = true);
     final result = await _services.addUrl(text);
     if (!mounted) return;
+    setState(() => _busy = false);
     switch (result.outcome) {
       case AddOutcome.added:
         _urlController.clear();
@@ -162,12 +191,56 @@ class _HomePageState extends State<HomePage> {
         _urlController.clear();
         _closeAdding();
         _toast('Already in the queue.');
+      case AddOutcome.playlist:
+        // Expanded but not queued. Clear the field first: whatever the
+        // user decides, the link has been dealt with.
+        _urlController.clear();
+        _closeAdding();
+        final info = result.playlist;
+        if (info != null) await _resolvePlaylist(info);
+      case AddOutcome.failed:
+        // Left as typed, like a rejection: a playlist that could not be
+        // read is often a private or region-locked one, and the link is
+        // still the thing worth keeping.
+        _toast(result.message ?? 'Could not read that link.');
       case AddOutcome.rejected:
         // Left open, and left as typed: the text is nearly always a
         // link with something wrong with it, and clearing it would
         // throw away the part worth correcting.
         _toast('That does not look like a link.');
     }
+  }
+
+  /// Puts an expanded playlist to the user, then queues what they chose.
+  Future<void> _resolvePlaylist(PlaylistInfo info) async {
+    final choice = await showDialog<_PlaylistChoice>(
+      context: context,
+      builder: (context) => _PlaylistDialog(info: info),
+    );
+    if (choice == null || !mounted) return;
+
+    switch (choice) {
+      case _PlaylistChoice.first:
+        final result = await _services.addUrl(info.entries.first.url);
+        if (!mounted) return;
+        _toast(result.outcome == AddOutcome.duplicate
+            ? 'Already in the queue.'
+            : 'Added to the queue.');
+      case _PlaylistChoice.all:
+        final result = await _services.addPlaylist(info.entries);
+        if (!mounted) return;
+        _toast(_addedMessage(result));
+    }
+  }
+
+  static String _addedMessage(AddAllResult result) {
+    final added = result.added.length;
+    final skipped = result.duplicates;
+    if (added == 0) return 'Already in the queue.';
+    final videos = added == 1 ? '1 video' : '$added videos';
+    return skipped == 0
+        ? 'Added $videos.'
+        : 'Added $videos; $skipped already queued.';
   }
 
   Future<void> _pasteAndAdd() async {
@@ -476,6 +549,7 @@ class _HomePageState extends State<HomePage> {
                   controller: _urlController,
                   onSubmit: _addFromField,
                   onPaste: _pasteAndAdd,
+                  busy: _busy,
                 )
               : const SizedBox(width: double.infinity),
         ),
@@ -589,16 +663,74 @@ class _EmptyState extends StatelessWidget {
   }
 }
 
+/// What the user chose to do with an expanded playlist.
+enum _PlaylistChoice { all, first }
+
+/// Asks before a playlist becomes a queue full of rows.
+///
+/// The count is the point of the dialog: "add this playlist" reads the
+/// same whether it holds three videos or three hundred, and only one of
+/// those is something a user would agree to without being told.
+class _PlaylistDialog extends StatelessWidget {
+  const _PlaylistDialog({required this.info});
+
+  final PlaylistInfo info;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = info.entries.length;
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: Text(info.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('$count videos'),
+          if (info.truncated) ...[
+            const SizedBox(height: 8),
+            Text(
+              'This list is longer than $count; only the first $count can '
+              'be added at once.',
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: () =>
+              Navigator.of(context).pop(_PlaylistChoice.first),
+          child: const Text('Just the first'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_PlaylistChoice.all),
+          child: Text('Add all $count'),
+        ),
+      ],
+    );
+  }
+}
+
 class _AddUrlBar extends StatelessWidget {
   const _AddUrlBar({
     required this.controller,
     required this.onSubmit,
     required this.onPaste,
+    this.busy = false,
   });
 
   final TextEditingController controller;
   final VoidCallback onSubmit;
   final VoidCallback onPaste;
+
+  /// True while a link is being expanded.
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -614,20 +746,35 @@ class _AddUrlBar extends StatelessWidget {
               // user came for; making them tap the field as well would
               // be a second tap for nothing.
               autofocus: true,
+              enabled: !busy,
               onSubmitted: (_) => onSubmit(),
               textInputAction: TextInputAction.done,
               autocorrect: false,
-              decoration: const InputDecoration(
-                hintText: 'Paste a video link',
-                prefixIcon: Icon(LucideIcons.link, size: 17),
+              decoration: InputDecoration(
+                hintText: busy
+                    ? 'Reading the playlist…'
+                    : 'Paste a video or playlist link',
+                prefixIcon: const Icon(LucideIcons.link, size: 17),
               ),
             ),
           ),
           const SizedBox(width: 8),
-          IconButton.filledTonal(
-            tooltip: 'Paste and add',
-            onPressed: onPaste,
-            icon: const Icon(Icons.content_paste, size: 18),
+          // Same footprint either way, so the row does not jump when a
+          // playlist link turns the button into a spinner.
+          SizedBox.square(
+            dimension: 40,
+            child: busy
+                ? const Center(
+                    child: SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  )
+                : IconButton.filledTonal(
+                    tooltip: 'Paste and add',
+                    onPressed: onPaste,
+                    icon: const Icon(Icons.content_paste, size: 18),
+                  ),
           ),
         ],
       ),

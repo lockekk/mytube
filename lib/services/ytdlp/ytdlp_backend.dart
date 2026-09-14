@@ -119,6 +119,49 @@ class YtdlpDownload {
   const YtdlpDownload({required this.done, required this.cancel});
 }
 
+/// One video inside a playlist, as `--flat-playlist` reports it.
+///
+/// Flat means yt-dlp lists the playlist without visiting each video, so
+/// this is cheap but thin: a title and usually a duration, no formats and
+/// no file size. Enough to fill a queue row; the real metadata arrives
+/// when the item is actually downloaded.
+class PlaylistEntry {
+  final String url;
+  final String title;
+  final String? videoId;
+  final int? durationSeconds;
+
+  const PlaylistEntry({
+    required this.url,
+    required this.title,
+    this.videoId,
+    this.durationSeconds,
+  });
+}
+
+/// A playlist or channel, expanded into the videos it holds.
+class PlaylistInfo {
+  /// The playlist's own name, for the confirmation prompt. Falls back to
+  /// the URL when yt-dlp reports none.
+  final String title;
+
+  final List<PlaylistEntry> entries;
+
+  /// True when the playlist holds more than [YtdlpBackend.maxPlaylistEntries]
+  /// and [entries] is only the start of it. A channel's back catalogue can
+  /// run to thousands, and neither the probe nor the queue should be made
+  /// to carry that.
+  final bool truncated;
+
+  const PlaylistInfo({
+    required this.title,
+    required this.entries,
+    this.truncated = false,
+  });
+
+  bool get isEmpty => entries.isEmpty;
+}
+
 /// What yt-dlp looks like to the rest of the app.
 ///
 /// Two implementations exist because the two families of platform run
@@ -126,6 +169,12 @@ class YtdlpDownload {
 /// as a child process, while Android calls an in-process Python runtime
 /// over JNI (Android sandboxes forbid exec'ing a downloaded binary).
 abstract class YtdlpBackend {
+  /// The most entries [expand] will return. A hard stop rather than a
+  /// preference: past a few hundred rows the queue file, the list view
+  /// and the user's patience all degrade together, and a truncated list
+  /// the user was told about beats a frozen app.
+  static const maxPlaylistEntries = 200;
+
   /// True once a usable yt-dlp is present. Desktop may need to install one
   /// first; Android ships it inside the APK, so it is available at launch.
   Future<bool> isAvailable();
@@ -141,6 +190,17 @@ abstract class YtdlpBackend {
     required DownloadQuality quality,
     void Function(YtdlpProgress)? onProgress,
   });
+
+  /// Lists the videos behind a playlist or channel URL, without
+  /// downloading any of them.
+  ///
+  /// Runs `--flat-playlist`, which asks the site for the list only. That
+  /// still costs a network round trip — seconds on a long channel — so
+  /// callers should show the user something while it runs, and should
+  /// only call it for URLs [LinkKind] already says are worth expanding.
+  ///
+  /// Throws [YtdlpException] when the list cannot be read.
+  Future<PlaylistInfo> expand(String url);
 
   /// The yt-dlp version currently in use, or null when none is usable.
   ///

@@ -12,6 +12,11 @@ Runs on **Android**, **Linux** and **macOS**.
   link goes straight into the queue and starts downloading. You can also
   paste a link into the box at the top, and MyTube appears in Android's
   "open with" list for YouTube links.
+- **Playlists and channels.** Share a playlist or a channel and MyTube
+  reads what is in it, then asks before filling the queue — it tells you
+  how many videos there are, and you can take all of them or just the
+  first. Up to 200 at a time. Sharing one video *from* a playlist still
+  queues only that video.
 - **Real downloads.** Videos are fetched with yt-dlp, so you get the
   best video and audio streams available, merged into one file that
   plays without a network connection. Settings offers 720p or 360p
@@ -43,6 +48,10 @@ Runs on **Android**, **Linux** and **macOS**.
 link into the box at the top of the queue. New items go to the top and
 downloads run one at a time from there, so the thing you just shared is
 the one being fetched.
+
+A playlist or channel link is read first, and MyTube asks before adding
+anything: *Add all 47?*, or just the first video. Playlists keep their
+own order in the queue rather than arriving newest-first.
 
 **Play it.** Tap any finished item; the player sits above the queue.
 Part-watched items pick up where you left off, and reopening the app

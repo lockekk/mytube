@@ -14,13 +14,56 @@ import 'queue_order.dart';
 
 /// Outcome of [DownloadManager.add], so the caller can tell the user
 /// whether anything actually happened.
-enum AddOutcome { added, duplicate, rejected }
+enum AddOutcome {
+  added,
+  duplicate,
+  rejected,
+
+  /// The link held many videos. Nothing has been queued: the expanded
+  /// list is on [AddResult.playlist] and the caller has to put it to the
+  /// user before any of it lands, because "add a link" and "add 237
+  /// links" are not the same request.
+  playlist,
+
+  /// The playlist probe failed; [AddResult.message] says why.
+  failed,
+}
 
 class AddResult {
   final AddOutcome outcome;
   final QueueItem? item;
 
-  const AddResult(this.outcome, [this.item]);
+  /// The expanded list, when [outcome] is [AddOutcome.playlist].
+  final PlaylistInfo? playlist;
+
+  /// Why the add failed, when [outcome] is [AddOutcome.failed].
+  final String? message;
+
+  const AddResult(this.outcome, [this.item])
+      : playlist = null,
+        message = null;
+
+  const AddResult.expanded(PlaylistInfo this.playlist)
+      : outcome = AddOutcome.playlist,
+        item = null,
+        message = null;
+
+  const AddResult.failed(String this.message)
+      : outcome = AddOutcome.failed,
+        item = null,
+        playlist = null;
+}
+
+/// Outcome of [DownloadManager.addAll].
+class AddAllResult {
+  final List<QueueItem> added;
+
+  /// Entries skipped because the queue already held them. A playlist
+  /// added twice, or one overlapping another, is common enough that the
+  /// count is worth reporting rather than silently swallowing.
+  final int duplicates;
+
+  const AddAllResult(this.added, this.duplicates);
 }
 
 /// Owns the queue: its order, its persistence, and the one download
@@ -117,19 +160,56 @@ class DownloadManager extends ChangeNotifier {
   /// Queues [rawUrl]. Duplicates are reported rather than added twice —
   /// sharing the same video from YouTube a second time is far more often
   /// a slip than a request for two copies.
-  Future<AddResult> add(String rawUrl) async {
+  ///
+  /// A link that holds many videos does not queue anything here. It comes
+  /// back as [AddOutcome.playlist] carrying the expanded list, for the
+  /// caller to confirm and then pass to [addAll]. Set [expand] false to
+  /// take such a link at face value and queue it as a single item.
+  ///
+  /// Expanding costs a network round trip, so this can take seconds on a
+  /// long channel; callers should show the user something meanwhile.
+  Future<AddResult> add(String rawUrl, {bool expand = true}) async {
     final extracted = YoutubeUrl.firstUrlIn(rawUrl) ?? rawUrl.trim();
     if (!extracted.startsWith('http')) {
       return const AddResult(AddOutcome.rejected);
     }
-    final url = YoutubeUrl.canonicalize(extracted);
+
+    if (expand && _holdsManyVideos(extracted)) {
+      try {
+        final info = await _backend.expand(extracted);
+        // A list of one is just that video. Asking "add all 1 video?"
+        // would be a dialog that only ever has one sensible answer.
+        if (info.entries.length == 1) {
+          return _addOne(info.entries.single.url, entry: info.entries.single);
+        }
+        return AddResult.expanded(info);
+      } on YtdlpException catch (e) {
+        DebugLogger.log(_tag, 'expand failed for $extracted: ${e.message}');
+        return AddResult.failed(e.message);
+      }
+    }
+
+    return _addOne(extracted);
+  }
+
+  /// Whether [url] is worth a probe. Only shapes [YoutubeUrl] is sure
+  /// about: an unrecognised site is left alone rather than paying a round
+  /// trip on every paste to learn what it already handles correctly.
+  static bool _holdsManyVideos(String url) {
+    final kind = YoutubeUrl.kindOf(url);
+    return kind == LinkKind.playlist || kind == LinkKind.channel;
+  }
+
+  /// Queues exactly one URL, filling in what an expanded [entry] already
+  /// told us so the row is not a bare URL until the download starts.
+  AddResult _addOne(String rawUrl, {PlaylistEntry? entry}) {
+    final url = YoutubeUrl.canonicalize(rawUrl);
 
     for (final existing in _items) {
       if (existing.url == url) return AddResult(AddOutcome.duplicate, existing);
     }
 
-    final item = QueueItem.fresh(url)
-      ..videoId = YoutubeUrl.videoIdOf(url);
+    final item = _itemFor(url, entry);
     // Straight after whatever is playing, never on top of it: a video
     // shared in from another app is the next thing to watch, not a
     // reason to interrupt the one already running.
@@ -138,6 +218,55 @@ class DownloadManager extends ChangeNotifier {
     _scheduleSave();
     unawaited(_pump());
     return AddResult(AddOutcome.added, item);
+  }
+
+  /// Queues every entry of a playlist the user has accepted.
+  ///
+  /// Unlike repeated single adds, which stack newest-nearest-the-playhead,
+  /// these go in listed order: a playlist's order is the thing the user
+  /// picked it for, and reversing it would be wrong in a way a queue of
+  /// unrelated shares never is.
+  Future<AddAllResult> addAll(
+    List<PlaylistEntry> entries, {
+    PlaybackMode? mode,
+  }) async {
+    final added = <QueueItem>[];
+    var duplicates = 0;
+    var at = QueueOrder.insertIndex(_items, nowPlayingId);
+
+    for (final entry in entries) {
+      final url = YoutubeUrl.canonicalize(entry.url);
+      // Against the live list, so a playlist that lists the same video
+      // twice is caught by the same check that catches one already queued.
+      if (_items.any((i) => i.url == url)) {
+        duplicates++;
+        continue;
+      }
+      final item = _itemFor(url, entry);
+      if (mode != null) item.mode = mode;
+      _items.insert(at++, item);
+      added.add(item);
+    }
+
+    if (added.isEmpty) return AddAllResult(added, duplicates);
+
+    DebugLogger.log(_tag,
+        'added ${added.length} of ${entries.length} playlist entries');
+    notifyListeners();
+    _scheduleSave();
+    unawaited(_pump());
+    return AddAllResult(added, duplicates);
+  }
+
+  QueueItem _itemFor(String url, PlaylistEntry? entry) {
+    final item = QueueItem.fresh(url)
+      ..videoId = entry?.videoId ?? YoutubeUrl.videoIdOf(url);
+    if (entry == null) return item;
+    // The flat listing already knows these, so the row reads as the video
+    // rather than as a URL while it waits its turn to download.
+    if (entry.title.isNotEmpty) item.title = entry.title;
+    item.durationSeconds = entry.durationSeconds;
+    return item;
   }
 
   Future<void> remove(String id) async {

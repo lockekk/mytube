@@ -181,6 +181,17 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
                 submit { runDownload(id, url, directory, audioOnly, sort, result) }
             }
 
+            "expand" -> {
+                val url = map["url"] as? String
+                val template = map["template"] as? String
+                val limit = (map["limit"] as? Number)?.toInt()
+                if (url == null || template == null || limit == null) {
+                    result.error("bad_args", "url, template and limit are required", null)
+                    return
+                }
+                submit { runExpand(url, template, limit, result) }
+            }
+
             // Cancellation must not wait behind the running download on
             // the executor — that is the very thing it is trying to stop.
             "cancel" -> {
@@ -219,6 +230,45 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
         } catch (e: Throwable) {
             Log.e(TAG, "update failed", e)
             main.post { result.error("update_failed", e.message ?: e.toString(), null) }
+        }
+    }
+
+    /**
+     * Lists a playlist without downloading it.
+     *
+     * Dart owns the output template and does the parsing, exactly as it
+     * owns the format sort for downloads — the two platforms must agree
+     * on what a playlist entry looks like, and one parser is the only way
+     * to be sure they do. This side just runs yt-dlp and hands back the
+     * raw stdout.
+     */
+    private fun runExpand(url: String, template: String, limit: Int, result: MethodChannel.Result) {
+        if (!ensureInitialized()) {
+            main.post { result.error("unavailable", initError ?: "yt-dlp is not available", null) }
+            return
+        }
+        try {
+            val request = YoutubeDLRequest(url)
+            request.addOption("--flat-playlist")
+            request.addOption("--no-warnings")
+            // One private entry must not cost the user the whole list.
+            request.addOption("--ignore-errors")
+            // One past the cap, so Dart can tell a full list from a
+            // truncated one without counting the whole playlist.
+            request.addOption("--playlist-end", limit + 1)
+            request.addOption("--print", template)
+
+            val response = YoutubeDL.getInstance().execute(request)
+            main.post { result.success(response.out) }
+        } catch (e: Throwable) {
+            val detail = e.message ?: e.toString()
+            val code = if (UPGRADE_HINTS.any { detail.lowercase().contains(it) }) {
+                "upgrade_suggested"
+            } else {
+                "failed"
+            }
+            Log.e(TAG, "expand failed for $url", e)
+            main.post { result.error(code, detail.takeLast(1000), null) }
         }
     }
 
