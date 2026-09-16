@@ -54,6 +54,32 @@ class AddResult {
         playlist = null;
 }
 
+/// Where a batch of items lands in an existing queue.
+///
+/// A share has exactly one sensible answer — [afterPlaying] — and so
+/// needs no choice. A queue arriving whole from another device does not:
+/// the same list can be meant as a replacement for what is here, as more
+/// to watch afterwards, or as something to get to first, and only the
+/// user knows which.
+enum QueuePlacement {
+  /// Straight after whatever is playing, which is where a shared link
+  /// goes. See [QueueOrder.insertIndex].
+  afterPlaying,
+
+  /// The top of the queue, ahead of everything — including whatever is
+  /// playing.
+  head,
+
+  /// The bottom, after everything already queued.
+  end,
+
+  /// Empties the queue first, so the arriving list is the whole of it.
+  /// Downloaded files are left alone; Settings → Storage is where those
+  /// are reclaimed, and losing them to a hand-off nobody asked to be
+  /// destructive would be a nasty surprise.
+  replace,
+}
+
 /// Outcome of [DownloadManager.addAll].
 class AddAllResult {
   final List<QueueItem> added;
@@ -220,19 +246,33 @@ class DownloadManager extends ChangeNotifier {
     return AddResult(AddOutcome.added, item);
   }
 
-  /// Queues every entry of a playlist the user has accepted.
+  /// Queues every entry of a playlist the user has accepted, or of a
+  /// queue scanned from another device.
   ///
   /// Unlike repeated single adds, which stack newest-nearest-the-playhead,
   /// these go in listed order: a playlist's order is the thing the user
   /// picked it for, and reversing it would be wrong in a way a queue of
   /// unrelated shares never is.
+  ///
+  /// [placement] decides where the run lands. It defaults to where a
+  /// share goes, which is what a playlist wants.
   Future<AddAllResult> addAll(
     List<PlaylistEntry> entries, {
     PlaybackMode? mode,
+    QueuePlacement placement = QueuePlacement.afterPlaying,
   }) async {
+    // Before the duplicate check below, so replacing a queue with one
+    // that overlaps it is not read as adding nothing.
+    if (placement == QueuePlacement.replace) await clearAll();
+
     final added = <QueueItem>[];
     var duplicates = 0;
-    var at = QueueOrder.insertIndex(_items, nowPlayingId);
+    var at = switch (placement) {
+      QueuePlacement.afterPlaying =>
+        QueueOrder.insertIndex(_items, nowPlayingId),
+      QueuePlacement.head || QueuePlacement.replace => 0,
+      QueuePlacement.end => _items.length,
+    };
 
     for (final entry in entries) {
       final url = YoutubeUrl.canonicalize(entry.url);

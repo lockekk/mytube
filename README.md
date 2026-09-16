@@ -38,6 +38,10 @@ Runs on **Android**, **Linux** and **macOS**.
   item between video and audio, retry the ones that failed, and remove
   what you're done with. Drag the divider between the player and the
   queue to give either one more room.
+- **Hand the queue to your phone.** The desktop app shows the queue as a
+  QR code; MyTube on the phone reads it and takes the list on, either
+  replacing what is queued, adding to the end, or jumping the line. A
+  long queue becomes a few codes you step through with the arrows.
 - **Reclaim space.** See exactly how much the downloads are using, clear
   leftovers from cancelled downloads, or delete everything at once —
   files and queue together, so the space stays reclaimed.
@@ -68,6 +72,18 @@ since the video was never fetched. MyTube says so before it starts.
 
 **Set a sleep timer.** Tap the moon in the top bar, pick a duration, and
 playback stops when it expires. Hold a duration to change what it is.
+
+**Move a queue to your phone.** Build the queue on the desktop, where
+there is a keyboard to paste links into, then hit the QR button in the
+top bar. Open MyTube on the phone, tap the scan button, and point it at
+the screen. The phone asks where the videos should go — first, last, or
+in place of what is already queued — and then downloads them itself.
+
+Only the links travel, so the phone fetches its own copies at its own
+quality setting; nothing is copied between the devices. A QR code holds
+about eighty videos, so a longer queue is split across several: the
+phone says which one it still wants, and the arrows on the desktop step
+through them. They can be scanned in any order.
 
 **Free up space.** Settings → Storage shows what the downloads are using.
 *Clear leftovers* removes files nothing in the queue points at.

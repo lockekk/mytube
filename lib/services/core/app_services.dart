@@ -269,6 +269,28 @@ class AppServices {
   }) =>
       queue.addAll(entries, mode: mode ?? settings.defaultMode);
 
+  /// Takes on a queue scanned from another device's QR codes.
+  ///
+  /// The codes carry links and nothing else — no titles, no modes. Both
+  /// are things this device answers for itself: the title arrives with
+  /// the download, and the mode is whatever this user set as their
+  /// default, exactly as it would be for a share.
+  Future<AddAllResult> addScannedQueue(
+    List<String> urls, {
+    required QueuePlacement placement,
+  }) async {
+    // The player is holding an item that is about to stop existing, and
+    // pausing is not enough: it would keep the file open and go on
+    // showing a row the queue no longer has.
+    if (placement == QueuePlacement.replace) await player.unload();
+
+    return queue.addAll(
+      [for (final url in urls) PlaylistEntry(url: url, title: '')],
+      mode: settings.defaultMode,
+      placement: placement,
+    );
+  }
+
   Future<void> dispose() async {
     ytdlp.dispose();
     await _shareIntake?.dispose();

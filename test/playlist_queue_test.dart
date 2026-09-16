@@ -245,4 +245,94 @@ void main() {
       expect(item.title, isNot(item.url));
     });
   });
+
+  /// Where a batch lands. A playlist has only ever wanted one answer, but
+  /// a queue scanned off another device can mean any of these.
+  group('addAll placement', () {
+    /// A queue holding one playing item and one after it.
+    Future<DownloadManager> seeded() async {
+      final queue = DownloadManager(_FakeBackend());
+      final playing = (await queue.add(_videoUrl)).item!;
+      queue.nowPlayingId = playing.id;
+      await queue.addAll([entry('zzzzzzzzzzz')]);
+      return queue;
+    }
+
+    test('head puts the run above everything, playhead included', () async {
+      final queue = await seeded();
+      addTearDown(queue.dispose);
+
+      await queue.addAll(
+        [entry('aaaaaaaaaaa'), entry('bbbbbbbbbbb')],
+        placement: QueuePlacement.head,
+      );
+
+      expect(
+        queue.items.map((i) => i.videoId),
+        ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'jNQXAC9IVRw', 'zzzzzzzzzzz'],
+      );
+    });
+
+    test('end puts the run below everything', () async {
+      final queue = await seeded();
+      addTearDown(queue.dispose);
+
+      await queue.addAll(
+        [entry('aaaaaaaaaaa'), entry('bbbbbbbbbbb')],
+        placement: QueuePlacement.end,
+      );
+
+      expect(
+        queue.items.map((i) => i.videoId),
+        ['jNQXAC9IVRw', 'zzzzzzzzzzz', 'aaaaaaaaaaa', 'bbbbbbbbbbb'],
+      );
+    });
+
+    test('replace leaves the run as the whole queue', () async {
+      final queue = await seeded();
+      addTearDown(queue.dispose);
+
+      await queue.addAll(
+        [entry('aaaaaaaaaaa'), entry('bbbbbbbbbbb')],
+        placement: QueuePlacement.replace,
+      );
+
+      expect(
+        queue.items.map((i) => i.videoId),
+        ['aaaaaaaaaaa', 'bbbbbbbbbbb'],
+      );
+    });
+
+    test('replacing with an overlapping queue is not read as a duplicate',
+        () async {
+      // The case that made the clear have to happen before the duplicate
+      // check: handing a device back its own queue, plus one. Checked
+      // against the old list, every row would be a duplicate and the
+      // replace would empty the queue and put nothing in it.
+      final queue = await seeded();
+      addTearDown(queue.dispose);
+
+      final result = await queue.addAll(
+        [entry('jNQXAC9IVRw'), entry('aaaaaaaaaaa')],
+        placement: QueuePlacement.replace,
+      );
+
+      expect(result.added, hasLength(2));
+      expect(result.duplicates, 0);
+      expect(queue.items.map((i) => i.videoId),
+          ['jNQXAC9IVRw', 'aaaaaaaaaaa']);
+    });
+
+    test('the default is still where a share goes', () async {
+      final queue = await seeded();
+      addTearDown(queue.dispose);
+
+      await queue.addAll([entry('aaaaaaaaaaa')]);
+
+      expect(
+        queue.items.map((i) => i.videoId),
+        ['jNQXAC9IVRw', 'aaaaaaaaaaa', 'zzzzzzzzzzz'],
+      );
+    });
+  });
 }

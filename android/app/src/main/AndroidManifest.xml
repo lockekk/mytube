@@ -7,6 +7,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <!-- The media notification that carries the playback controls. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Reading a queue off a desktop screen as QR codes. mobile_scanner
+         declares this too and the merge would pick it up either way, but
+         a permission the app asks its user for belongs in the app's own
+         manifest where the rest of them are listed. The camera is only
+         opened while the scan screen is on top; it is never required to
+         have one, which mobile_scanner's uses-feature covers. -->
+    <uses-permission android:name="android.permission.CAMERA"/>
 
     <application
         android:label="MyTube"

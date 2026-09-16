@@ -41,6 +41,15 @@ dependencies:
   # until the app is deactivated and reactivated by hand.
   window_manager: ^0.5.0
 
+  # QR for the queue hand-off between devices. `qr` is the encoder, used
+  # directly to find how many videos fit in one code; qr_flutter is the
+  # painter over it.
+  qr: ^3.0.2
+  qr_flutter: ^4.1.0
+
+  # Scanning the same code back in. CameraX + ML Kit on Android.
+  mobile_scanner: ^7.2.0
+
   path: ^1.9.1
   path_provider: ^2.1.5
   shared_preferences: ^2.5.5

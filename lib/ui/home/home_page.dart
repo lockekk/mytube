@@ -12,6 +12,8 @@ import '../player/player_pane.dart';
 import '../player/sleep_timer_sheet.dart';
 import '../settings/settings_page.dart';
 import '../theme/app_theme.dart';
+import '../transfer/queue_qr_dialog.dart';
+import '../transfer/queue_scan_page.dart';
 import 'queue_tile.dart';
 import 'split_view.dart';
 
@@ -254,6 +256,18 @@ class _HomePageState extends State<HomePage> {
     await _addFromField();
   }
 
+  /// Reads a queue off another device's screen and takes it on.
+  Future<void> _scanQueue() async {
+    final scanned = await scanQueue(context);
+    if (scanned == null || !mounted) return;
+    final result = await _services.addScannedQueue(
+      scanned.urls,
+      placement: scanned.placement,
+    );
+    if (!mounted) return;
+    _toast(_addedMessage(result));
+  }
+
   /// Starts [item]. No navigation: the player pane sits at the top of
   /// this screen, so playing something is visible where the user
   /// already is.
@@ -335,6 +349,29 @@ class _HomePageState extends State<HomePage> {
                         : null,
                   ),
                 ),
+                if (queueCodeSupported)
+                  ListenableBuilder(
+                    listenable: services.queue,
+                    builder: (context, _) {
+                      // Nothing queued is nothing to hand over, and a
+                      // code of an empty list would be a code that adds
+                      // nothing.
+                      if (services.queue.items.isEmpty) {
+                        return const SizedBox.shrink();
+                      }
+                      return IconButton(
+                        tooltip: 'Send the queue to your phone',
+                        onPressed: () => showQueueQrDialog(context),
+                        icon: const Icon(LucideIcons.qrCode, size: 18),
+                      );
+                    },
+                  ),
+                if (queueScanSupported)
+                  IconButton(
+                    tooltip: 'Scan a queue',
+                    onPressed: _scanQueue,
+                    icon: const Icon(LucideIcons.scanLine, size: 19),
+                  ),
                 if (sleepTimerSupported)
                   ListenableBuilder(
                     // The boundary modes take their countdown from the
