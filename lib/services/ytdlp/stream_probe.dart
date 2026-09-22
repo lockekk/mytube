@@ -39,6 +39,27 @@ class StreamProbe {
     'origin',
   };
 
+  /// Everything the probe asks yt-dlp to print, in order.
+  ///
+  /// One list rather than one per platform: desktop expands it into an
+  /// argument list here, Android sends it over the channel for Kotlin to
+  /// pass on, and both parse the result with [parse]. Spelling the
+  /// templates out on each side let them drift once already — Android
+  /// asked for only the first header line, which is exactly the one a
+  /// pair reports as `NA`, so every paired preview there resolved
+  /// without the headers desktop got.
+  static const prints = <String>[
+    '$urlPrefix%(urls)s',
+    '$headerPrefix%(http_headers)j',
+    // A pair reports `NA` for its own headers, because the merged
+    // result is not something that was fetched. The first of the two
+    // formats has the real ones, and both are signed for the same
+    // client, so either line answers whichever case came back. The
+    // parser keeps the first that is not empty.
+    '$headerPrefix%(requested_formats.0.http_headers)j',
+    '$titlePrefix%(title)s',
+  ];
+
   /// The probe's argument list.
   ///
   /// `--print` implies `--simulate`, so this resolves a URL and fetches
@@ -52,15 +73,7 @@ class StreamProbe {
         '--no-playlist',
         '--no-warnings',
         '-f', YtdlpBackend.previewFormat(mode),
-        '--print', '$urlPrefix%(urls)s',
-        '--print', '$headerPrefix%(http_headers)j',
-        // A pair reports `NA` for its own headers, because the merged
-        // result is not something that was fetched. The first of the two
-        // formats has the real ones, and both are signed for the same
-        // client, so either line answers whichever case came back. The
-        // parser keeps the first that is not empty.
-        '--print', '$headerPrefix%(requested_formats.0.http_headers)j',
-        '--print', '$titlePrefix%(title)s',
+        for (final template in prints) ...['--print', template],
         '--',
         url.trim(),
       ];

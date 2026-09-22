@@ -173,5 +173,33 @@ void main() {
       expect(args, contains('--print'));
       expect(args, isNot(contains('-o')));
     });
+
+    test('the probe asks for both header templates', () {
+      // A video+audio pair reports `NA` for `%(http_headers)j` — only
+      // `requested_formats.0` carries the real ones. Asking for just the
+      // first leaves every paired preview without a User-Agent, which is
+      // what Android did while it spelled the templates out itself.
+      final headers = StreamProbe.prints
+          .where((t) => t.startsWith(StreamProbe.headerPrefix));
+      expect(headers, hasLength(2));
+      expect(headers.last, contains('requested_formats.0'));
+    });
+
+    test('both platforms ask for the same prints', () {
+      // Android sends `StreamProbe.prints` over the channel verbatim, so
+      // the desktop argument list has to be built from the same source —
+      // otherwise the two can drift again.
+      final args = StreamProbe.args(
+        url: 'https://youtu.be/abc',
+        mode: PlaybackMode.video,
+      );
+      for (final template in StreamProbe.prints) {
+        expect(args, contains(template));
+      }
+      expect(
+        args.where((a) => a == '--print'),
+        hasLength(StreamProbe.prints.length),
+      );
+    });
   });
 }

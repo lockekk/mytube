@@ -206,18 +206,16 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
             "streamUrl" -> {
                 val url = map["url"] as? String
                 val format = map["format"] as? String
-                val urlTemplate = map["urlTemplate"] as? String
-                val headerTemplate = map["headerTemplate"] as? String
-                val titleTemplate = map["titleTemplate"] as? String
-                if (url == null || format == null || urlTemplate == null ||
-                    headerTemplate == null || titleTemplate == null
-                ) {
-                    result.error("bad_args", "url, format and all three templates are required", null)
+                // A list, not one argument per template: Dart decides what
+                // a preview asks for, and passing the whole set through
+                // means this side cannot be short one the way it was when
+                // it took each template by name.
+                val prints = (map["prints"] as? List<*>)?.filterIsInstance<String>()
+                if (url == null || format == null || prints.isNullOrEmpty()) {
+                    result.error("bad_args", "url, format and prints are required", null)
                     return
                 }
-                submitProbe {
-                    runStreamUrl(url, format, urlTemplate, headerTemplate, titleTemplate, result)
-                }
+                submitProbe { runStreamUrl(url, format, prints, result) }
             }
 
             "expand" -> {
@@ -277,16 +275,14 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
      *
      * `--print` implies `--simulate`, so this is a metadata round trip of
      * about a second against a download measured in minutes. Dart owns
-     * the format selector and both print templates, and parses the
+     * the format selector and the print templates, and parses the
      * output, for the same reason it owns them for a playlist: the two
      * platforms must not drift on what a preview is.
      */
     private fun runStreamUrl(
         url: String,
         format: String,
-        urlTemplate: String,
-        headerTemplate: String,
-        titleTemplate: String,
+        prints: List<String>,
         result: MethodChannel.Result,
     ) {
         if (!ensureInitialized()) {
@@ -298,9 +294,7 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
             request.addOption("--no-playlist")
             request.addOption("--no-warnings")
             request.addOption("-f", format)
-            request.addOption("--print", urlTemplate)
-            request.addOption("--print", headerTemplate)
-            request.addOption("--print", titleTemplate)
+            for (template in prints) request.addOption("--print", template)
 
             val response = YoutubeDL.getInstance().execute(request)
             main.post { result.success(response.out) }

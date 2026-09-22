@@ -75,9 +75,7 @@ class YtdlpAndroidBackend implements YtdlpBackend {
       final out = await _method.invokeMethod<String>('streamUrl', {
         'url': url,
         'format': YtdlpBackend.previewFormat(mode),
-        'urlTemplate': '${StreamProbe.urlPrefix}%(urls)s',
-        'headerTemplate': '${StreamProbe.headerPrefix}%(http_headers)j',
-        'titleTemplate': '${StreamProbe.titlePrefix}%(title)s',
+        'prints': StreamProbe.prints,
       });
       final source = StreamProbe.parse(out ?? '');
       if (source == null) {
