@@ -16,8 +16,14 @@ class DebugLogger {
   /// "reproduce it in debug" is not always an option. Without this, the
   /// only builds that could be diagnosed were the ones that did not
   /// reproduce the problem.
-  static bool verbose =
-      kDebugMode || Platform.environment['MYTUBE_VERBOSE'] == '1';
+  /// The dart-define is the one that works on a phone: Android gives an
+  /// app no environment to set, so a release APK could not be traced on
+  /// the device it was misbehaving on — which is most of them. Build
+  /// with `--dart-define=MYTUBE_VERBOSE=true` and the same logs come out
+  /// of logcat.
+  static bool verbose = kDebugMode ||
+      Platform.environment['MYTUBE_VERBOSE'] == '1' ||
+      const bool.fromEnvironment('MYTUBE_VERBOSE');
 
   static void log(String tag, String message) {
     if (!verbose) return;

@@ -92,6 +92,13 @@ class SplitView extends StatefulWidget {
   /// Finger-sized grab strip over the divider — Apple's 44pt minimum.
   static const _grabExtent = 44.0;
 
+  /// How long the panes take to settle when the split changes from
+  /// outside — a new video reporting a shape of its own, or a rotation.
+  ///
+  /// Only ever applied to changes the user did not make with their
+  /// finger: a drag is followed exactly, since a divider that lags
+  /// behind the thumb pushing it feels broken rather than smooth.
+  static const _settle = Duration(milliseconds: 200);
 }
 
 class _SplitViewState extends State<SplitView> {
@@ -109,6 +116,18 @@ class _SplitViewState extends State<SplitView> {
 
   @override
   Widget build(BuildContext context) {
+    // The first build takes the ratio as given — a tween with only an
+    // end animates from nothing — so the panes appear at the right size
+    // rather than growing into it. Later changes glide.
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: widget.ratio),
+      duration: _dragging ? Duration.zero : SplitView._settle,
+      curve: Curves.easeOut,
+      builder: (context, ratio, _) => _build(context, ratio),
+    );
+  }
+
+  Widget _build(BuildContext context, double ratio) {
     final vertical = widget.axis == Axis.vertical;
 
     return LayoutBuilder(
@@ -121,7 +140,7 @@ class _SplitViewState extends State<SplitView> {
           return _lay([widget.first, Expanded(child: widget.second)]);
         }
 
-        final clamped = widget.ratio.clamp(SplitView.minFirst, 1 - SplitView.minSecond);
+        final clamped = ratio.clamp(SplitView.minFirst, 1 - SplitView.minSecond);
         final firstExtent = (total - SplitView._dividerExtent) * clamped;
 
         // Slop first: the grab strip is a finger wide and lies over the

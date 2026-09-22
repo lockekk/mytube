@@ -25,7 +25,15 @@ class PlayerService extends ChangeNotifier {
 
   final DownloadManager _queue;
 
-  final Player player = Player();
+  final Player player = Player(
+    configuration: PlayerConfiguration(
+      // mpv's own log, and only when the app is already being traced:
+      // the parts of a swap that take the longest happen inside mpv,
+      // after open() has returned, and nothing on this side can see
+      // them.
+      logLevel: DebugLogger.verbose ? MPVLogLevel.v : MPVLogLevel.error,
+    ),
+  );
 
   /// Built on first use, and that must not be before the first frame.
   ///
@@ -48,6 +56,11 @@ class PlayerService extends ChangeNotifier {
       ),
     ),
   );
+
+  /// Runs from a swap until playback visibly resumes, so the log can
+  /// say how long the screen was black. Null when no swap is pending.
+  Stopwatch? _swapClock;
+  Duration _swapFrom = Duration.zero;
 
   /// True while a file is being opened and seeked into place.
   ///
@@ -150,9 +163,15 @@ class PlayerService extends ChangeNotifier {
   double get rate => _rate;
   bool get hasMedia => _current != null;
 
-  /// The picture's width over its height, or null when there is nothing
-  /// to measure: an audio-only item, or the moment before mpv has
-  /// decoded enough of a new file to know.
+  /// The picture's width over its height, or null before any picture
+  /// has been decoded at all.
+  ///
+  /// The last shape reported, which is not always the shape of what is
+  /// open this instant: reopening blanks mpv's numbers for a moment,
+  /// and this deliberately holds the previous answer across that gap
+  /// rather than reporting "nothing to measure" to a pane sized from
+  /// it. Stream and file are two copies of one video, so the held
+  /// answer is also the right one.
   ///
   /// What it is for is the split: the pane holding the video should be
   /// exactly the size that video needs, and only the file can say what
@@ -179,6 +198,14 @@ class PlayerService extends ChangeNotifier {
       _videoVisible && _current != null && !_current!.audioOnlyFile;
 
   void _wire() {
+    if (DebugLogger.verbose) {
+      _subs.add(player.stream.log.listen((event) {
+        final swap = _swapClock;
+        if (swap == null) return;
+        DebugLogger.log(
+            'mpv', '${swap.elapsedMilliseconds}ms ${event.prefix}: ${event.text.trim()}');
+      }));
+    }
     _subs.add(player.stream.playing.listen((value) {
       _playing = value;
       _applyWakelock();
@@ -186,10 +213,21 @@ class PlayerService extends ChangeNotifier {
     }));
     _subs.add(player.stream.buffering.listen((value) {
       _buffering = value;
+      final swap = _swapClock;
+      if (swap != null) {
+        DebugLogger.log(_tag,
+            'buffering=$value at ${swap.elapsedMilliseconds}ms into the swap');
+      }
       _publish();
     }));
     _subs.add(player.stream.position.listen((value) {
       _position = value;
+      final swap = _swapClock;
+      if (swap != null && value > _swapFrom) {
+        DebugLogger.log(_tag,
+            'picture back ${swap.elapsedMilliseconds}ms after the swap');
+        _swapClock = null;
+      }
       // The stream is working; it no longer needs watching.
       if (value > Duration.zero) _cancelStreamWatchdog();
       final item = _current;
@@ -208,13 +246,22 @@ class PlayerService extends ChangeNotifier {
       // after a seek, which are the only times it actually jumps.
       notifyListeners();
     }));
+    // A null is not news, and taking it as such is what made the split
+    // jump. media_kit's open() resets width and height to null and only
+    // fills them in again once the new file has decoded, so a reopen
+    // published "no picture to measure" for as long as that took. The
+    // pane is sized from this, so it collapsed to the fixed fallback
+    // and sprang back — twice over for a streamed item, which opens
+    // once for the stream and again for the file it swaps to. Keeping
+    // the last shape until a real one replaces it means a swap between
+    // two copies of the same video does not move the pane at all.
     _subs.add(player.stream.width.listen((value) {
-      if (value == _videoWidth) return;
+      if (value == null || value <= 0 || value == _videoWidth) return;
       _videoWidth = value;
       notifyListeners();
     }));
     _subs.add(player.stream.height.listen((value) {
-      if (value == _videoHeight) return;
+      if (value == null || value <= 0 || value == _videoHeight) return;
       _videoHeight = value;
       notifyListeners();
     }));
@@ -465,25 +512,52 @@ class PlayerService extends ChangeNotifier {
     DebugLogger.log(_tag, 'swapping to the file at ${at.inSeconds}s');
 
     _opening = true;
+    _swapFrom = at;
+    _swapClock = Stopwatch()..start();
+    final clock = _swapClock!;
+    var stopped = 0;
+    var opened = 0;
+    var tracked = 0;
     try {
+      // Let go of the stream before opening the file, rather than
+      // leaving open() to do it as its first act. Functionally the
+      // same — open() stops whatever is loaded either way — but it
+      // separates tearing down two live HTTP connections from loading
+      // a file off disk, and those are slow for entirely different
+      // reasons.
+      await player.stop();
+      stopped = clock.elapsedMilliseconds;
       await player.open(Media(path, start: at), play: false);
+      opened = clock.elapsedMilliseconds;
       // The item only learns it is audio-only when the download lands,
       // so the track state that was right for the stream can be wrong
       // for the file. Re-applied against the item as it is now.
       _videoVisible = item.mode == PlaybackMode.video;
       await _applyVideoTrack();
+      tracked = clock.elapsedMilliseconds;
       _position = at;
       _source = _Source.file;
     } catch (e) {
       // The stream is still open and still playing, so the honest thing
       // is to leave it alone and try again next time the item is opened.
       DebugLogger.log(_tag, 'could not swap to the file: $e');
+      _swapClock = null;
       return;
     } finally {
       _opening = false;
     }
 
     if (wasPlaying) await play();
+    // The picture is black from the open() above until mpv has decoded
+    // a frame of the new file, so every millisecond here is one the
+    // user spends looking at nothing. Logged in its parts because they
+    // are fixed by different things.
+    DebugLogger.log(
+        _tag,
+        'swapped in ${clock.elapsedMilliseconds}ms '
+        '(stop ${stopped}ms, open ${opened - stopped}ms, '
+        'track ${tracked - opened}ms, '
+        'play ${clock.elapsedMilliseconds - tracked}ms)');
     _publish();
   }
 
@@ -657,6 +731,11 @@ class PlayerService extends ChangeNotifier {
     _source = _Source.none;
     _cancelStreamWatchdog();
     _videoVisible = true;
+    // Nothing is loaded, so there is no shape to hold on to. Letting go
+    // here is what keeps the sticky width and height above from
+    // outliving the player they describe.
+    _videoWidth = null;
+    _videoHeight = null;
     _position = Duration.zero;
     _duration = Duration.zero;
     onCurrentChanged?.call(null);

@@ -1,4 +1,4 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mytube/ui/home/split_view.dart';
 
@@ -77,6 +77,60 @@ void main() {
         ),
         isNull,
       );
+    });
+  });
+
+  group('a split that changes on its own', () {
+    // 420 tall less the 20 the divider takes leaves 400 for the panes,
+    // so a ratio reads straight off as pixels.
+    const paneSpace = 400.0;
+
+    double playerHeight(WidgetTester tester) =>
+        tester.getSize(find.byKey(const Key('player'))).height;
+
+    Widget harness(double ratio) => MaterialApp(
+          home: Center(
+            child: SizedBox(
+              height: paneSpace + 20,
+              width: 360,
+              child: SplitView(
+                axis: Axis.vertical,
+                ratio: ratio,
+                onRatioChanged: (_) {},
+                first: const ColoredBox(
+                    key: Key('player'), color: Color(0xFF000000)),
+                second: const ColoredBox(color: Color(0xFFFFFFFF)),
+              ),
+            ),
+          ),
+        );
+
+    testWidgets('appears at its size rather than growing into it',
+        (tester) async {
+      // Nothing to animate from on the first frame: a player pane that
+      // unfolded into place every time one started would be a second
+      // piece of movement, not a smoother first one.
+      await tester.pumpWidget(harness(0.5));
+      expect(playerHeight(tester), closeTo(paneSpace * 0.5, 0.5));
+    });
+
+    testWidgets('glides to a new ratio instead of snapping', (tester) async {
+      // The jumping the user reported is fixed in the player, which no
+      // longer reports "no picture to measure" while it reopens. This
+      // covers what legitimately remains — a video with a shape of its
+      // own, a rotation — which should glide rather than cut.
+      await tester.pumpWidget(harness(0.3));
+      final before = playerHeight(tester);
+
+      await tester.pumpWidget(harness(0.6));
+      await tester.pump(const Duration(milliseconds: 80));
+      final midway = playerHeight(tester);
+      expect(midway, greaterThan(before));
+      expect(midway, lessThan(paneSpace * 0.6),
+          reason: 'part way through it should still be on its way');
+
+      await tester.pumpAndSettle();
+      expect(playerHeight(tester), closeTo(paneSpace * 0.6, 0.5));
     });
   });
 }

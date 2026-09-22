@@ -555,11 +555,18 @@ class _HomePageState extends State<HomePage> {
         // actually needs, so nothing is scaled down and no black is
         // added around it. The fixed number is the last resort, for an
         // item with no picture to measure.
+        //
+        // 16:9 stands in until the picture reports its own shape, which
+        // takes as long as the first frame does to decode. The stand-in
+        // is right for most of what gets played here, and where it is
+        // wrong it is a far better guess than a flat half the screen —
+        // that gap is one of the moves the pane used to make on its way
+        // to the size it was always going to settle at.
         final fit = player.videoVisible
             ? SplitView.fitRatio(
                 axis: axis,
                 space: space,
-                aspect: player.videoAspect,
+                aspect: player.videoAspect ?? 16 / 9,
               )
             : null;
 

@@ -142,7 +142,7 @@ class AppServices {
       ..previewAllowed = services.canStreamNow
       // A download landing for the item being streamed is the moment to
       // swap to the real file.
-      ..onReady = ((item) => unawaited(player.adoptDownloadedFile(item)));
+      ..onReady = player.adoptDownloadedFile;
 
     // Plays a newly added item once there is something to play it from,
     // by either route. See [_autoPlay].

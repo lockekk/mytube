@@ -192,7 +192,10 @@ class DownloadManager extends ChangeNotifier {
 
   /// Called when an item's file lands, so the player can swap a stream
   /// it is part-way through for the real thing.
-  void Function(QueueItem item)? onReady;
+  ///
+  /// Returns when the swap is done, and the queue waits for it before
+  /// starting the next download — see [_runOne].
+  Future<void> Function(QueueItem item)? onReady;
 
   /// True once [dispose] has run.
   ///
@@ -705,6 +708,9 @@ class DownloadManager extends ChangeNotifier {
 
     _raceClocks[item.id] = Stopwatch()..start();
 
+    /// The handover to the player, once this download lands.
+    Future<void>? swap;
+
     // The item being fetched is the one the user is most likely to want
     // to start, so its preview is resolved alongside. Not awaited: the
     // download must not wait on it, and failing costs nothing.
@@ -748,7 +754,10 @@ class DownloadManager extends ChangeNotifier {
       DebugLogger.log(_tag, 'file ready at ${_sinceStart(item.id)}: ${item.title}');
       // Before the notify below, so a player part-way through the
       // stream swaps to the file in the same frame the row turns ready.
-      onReady?.call(item);
+      // Not awaited here: the row should turn ready now, not when the
+      // swap finishes. It is awaited further down, before the next
+      // download starts.
+      swap = onReady?.call(item);
     } on YtdlpCancelled {
       // _cancelCurrent already put the item back in the queue; a mode
       // switch or a removal is driving this, not a failure.
@@ -769,8 +778,31 @@ class DownloadManager extends ChangeNotifier {
       _scheduleSave();
     }
 
+    // The swap goes first. On Android yt-dlp runs inside this very
+    // process, and starting the next extraction is the heaviest thing
+    // the app ever does — a JavaScript runtime and a Python interpreter
+    // both waking up. Doing that while mpv is opening the file the user
+    // is watching put the two in competition at the one moment the
+    // screen is black, so the queue now waits the half second out.
+    //
+    // Bounded, because nothing here is worth a stalled queue: a swap
+    // that hangs is left to finish on its own and the next download
+    // starts anyway.
+    if (swap != null) {
+      try {
+        await swap.timeout(_swapGrace);
+      } on TimeoutException {
+        DebugLogger.log(_tag, 'swap still running; starting the next anyway');
+      } catch (_) {
+        // The player logs its own failures; this only ever waited.
+      }
+    }
+
     await _pump();
   }
+
+  /// The longest the queue will hold off the next download for a swap.
+  static const _swapGrace = Duration(seconds: 5);
 
   /// Asks the CDN for one byte purely so the log can say whether a
   /// stream that produced nothing was refused or merely slow. Never
