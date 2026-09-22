@@ -36,6 +36,10 @@ class _FakeBackend implements YtdlpBackend {
   Future<String> update() async => '';
 
   @override
+  Future<StreamSource> resolveStream(String url, PlaybackMode mode) async =>
+      throw UnimplementedError();
+
+  @override
   YtdlpDownload start({
     required String url,
     required String directory,

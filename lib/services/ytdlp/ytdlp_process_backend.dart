@@ -9,6 +9,7 @@ import '../core/debug_logger.dart';
 import 'desktop_tools.dart';
 import 'merged_progress.dart';
 import 'playlist_probe.dart';
+import 'stream_probe.dart';
 import 'ytdlp_backend.dart';
 
 /// Desktop yt-dlp: spawns the real binary as a child process and reads its
@@ -85,8 +86,9 @@ class YtdlpProcessBackend implements YtdlpBackend {
         passes: mode == PlaybackMode.audio || tools.ffmpegPath == null ? 1 : 2,
       );
 
-      DebugLogger.log(_tag, 'start: $bin ${args.join(' ')}');
-      final proc = await Process.start(bin, args);
+      final argv = [...tools.jsRuntimeArgs, ...args];
+      DebugLogger.log(_tag, 'start: $bin ${argv.join(' ')}');
+      final proc = await Process.start(bin, argv);
       process = proc;
       // Cancel may have landed while the process was still starting; the
       // kill below would otherwise be lost and the download run on.
@@ -221,6 +223,38 @@ class YtdlpProcessBackend implements YtdlpBackend {
   }
 
   @override
+  Future<StreamSource> resolveStream(String url, PlaybackMode mode) async {
+    final tools = DesktopTools.instance;
+    await tools.resolve();
+    final bin = tools.ytdlpPath;
+    if (bin == null) {
+      throw const YtdlpException('yt-dlp not found on this system');
+    }
+
+    final args = [
+      ...tools.jsRuntimeArgs,
+      ...StreamProbe.args(url: url, mode: mode),
+    ];
+    DebugLogger.log(_tag, 'resolveStream: ${mode.name} $url');
+
+    // Process.run, not start: this prints two short lines at the end and
+    // has no progress to stream.
+    final proc = await Process.run(bin, args,
+        stdoutEncoding: utf8, stderrEncoding: utf8);
+    final source = StreamProbe.parse(proc.stdout as String? ?? '');
+    if (source != null) return source;
+
+    final stderr = (proc.stderr as String? ?? '').trim();
+    final tail = stderr.isEmpty
+        ? <String>[]
+        : stderr.split('\n').map((l) => l.trim()).toList();
+    throw YtdlpException(
+      tail.isEmpty ? 'Nothing to stream for that link.' : tail.last,
+      upgradeSuggested: _looksUpgradeFixable(tail),
+    );
+  }
+
+  @override
   Future<PlaylistInfo> expand(String url) async {
     final tools = DesktopTools.instance;
     await tools.resolve();
@@ -230,7 +264,10 @@ class YtdlpProcessBackend implements YtdlpBackend {
     }
 
     const limit = YtdlpBackend.maxPlaylistEntries;
-    final args = PlaylistProbe.args(url: url, limit: limit);
+    final args = [
+      ...tools.jsRuntimeArgs,
+      ...PlaylistProbe.args(url: url, limit: limit),
+    ];
     DebugLogger.log(_tag, 'expand: $bin ${args.join(' ')}');
 
     // Not Process.start: a flat listing is a few hundred short lines and
@@ -283,7 +320,11 @@ class YtdlpProcessBackend implements YtdlpBackend {
       '--no-warnings',
       '--print', 'after_move:filepath',
       '--print',
-      'before_dl:$_metaPrefix%(id)s\t%(title)s\t%(duration)s',
+      // Title last, and everything before it positional. A tab is the
+      // separator and a video title is the one field that can plausibly
+      // contain one, so anything after it would be shifted by a title
+      // that did. Must match the Kotlin side's template exactly.
+      'before_dl:$_metaPrefix%(id)s\t%(duration)s\t%(webpage_url)s\t%(title)s',
       '-o', '$directory$sep%(title).200B [%(id)s].%(ext)s',
       ..._formatArgs(mode, quality, ffmpeg),
       '--',
@@ -366,8 +407,12 @@ class YtdlpProcessBackend implements YtdlpBackend {
     return needles.any(blob.contains);
   }
 
-  /// Parses the tab-delimited `--print` line (`id\ttitle\tduration`).
-  /// yt-dlp renders absent fields as the literal "NA", which maps to null.
+  /// Parses the tab-delimited `--print` line
+  /// (`id\tduration\twebpage_url\ttitle`). yt-dlp renders absent fields as
+  /// the literal "NA", which maps to null.
+  ///
+  /// The title is whatever remains after the third tab, however many
+  /// tabs it holds — see the template for why.
   static YtdlpResult _buildResult(String filePath, String? metaLine, int size) {
     final parts = metaLine?.split('\t') ?? const <String>[];
     String? field(int i) {
@@ -376,11 +421,15 @@ class YtdlpProcessBackend implements YtdlpBackend {
       return (v.isEmpty || v == 'NA') ? null : v;
     }
 
+    final title = parts.length > 3 ? parts.sublist(3).join('\t').trim() : null;
     return YtdlpResult(
       filePath: filePath,
       videoId: field(0),
-      title: field(1) ?? p.basenameWithoutExtension(filePath),
-      durationSeconds: int.tryParse(field(2) ?? ''),
+      durationSeconds: int.tryParse(field(1) ?? ''),
+      webpageUrl: field(2),
+      title: (title == null || title.isEmpty || title == 'NA')
+          ? p.basenameWithoutExtension(filePath)
+          : title,
       fileSizeBytes: size,
     );
   }

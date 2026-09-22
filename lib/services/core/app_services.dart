@@ -15,6 +15,7 @@ import '../ytdlp/ytdlp_backend.dart';
 import '../ytdlp/ytdlp_process_backend.dart';
 import '../ytdlp/ytdlp_status.dart';
 import 'debug_logger.dart';
+import 'network_policy.dart';
 import 'settings_service.dart';
 
 /// The app's long-lived services, built once at startup and handed down
@@ -27,6 +28,7 @@ class AppServices {
     required this.sleepTimer,
     required this.settings,
     required this.ytdlp,
+    required this.network,
   });
 
   final YtdlpBackend backend;
@@ -37,6 +39,10 @@ class AppServices {
   final PlayerService player;
   final SleepTimer sleepTimer;
   final SettingsService settings;
+
+  /// Whether the connection in use is one to stream over. Only ever
+  /// consulted through [canStreamNow].
+  final NetworkStatus network;
 
   MyTubeAudioHandler? _audioHandler;
   ShareIntake? _shareIntake;
@@ -98,6 +104,7 @@ class AppServices {
       sleepTimer: SleepTimer(player.stop),
       settings: settings,
       ytdlp: YtdlpStatusService(backend),
+      network: NetworkStatus(),
     );
 
     // The sleep timer's boundary modes are resolved by the player as
@@ -126,6 +133,24 @@ class AppServices {
       player.keepScreenOnForVideo = settings.keepScreenOnForVideo;
       player.autoPlayNext = settings.autoPlayNext;
     });
+
+    queue
+      // The queue asks before spending a round trip on a preview; the
+      // answer is the user's setting crossed with the connection they
+      // are on, which is knowledge neither the queue nor the settings
+      // has on its own.
+      ..previewAllowed = services.canStreamNow
+      // A download landing for the item being streamed is the moment to
+      // swap to the real file.
+      ..onReady = ((item) => unawaited(player.adoptDownloadedFile(item)));
+
+    // Plays a newly added item once there is something to play it from,
+    // by either route. See [_autoPlay].
+    queue.addListener(services._maybeStartPending);
+
+    // Not awaited: the first share must not wait on a connectivity
+    // probe, and until it answers the connection counts as unmetered.
+    unawaited(services.network.start());
 
     await services._startAudioService();
 
@@ -179,6 +204,76 @@ class AppServices {
     }
   }
 
+  /// Whether an item may be streamed before its download finishes.
+  ///
+  /// Two questions folded into one: what the user asked for, and what
+  /// the connection in use makes of it.
+  bool canStreamNow() => network.allows(settings.streamWhileDownloading);
+
+  /// The item waiting to start by itself, if any.
+  ///
+  /// A newly added link has neither a file nor a stream for a second or
+  /// two, so auto-play cannot be a single call — it is a standing
+  /// intention that [_maybeStartPending] discharges as soon as either
+  /// arrives.
+  String? _pendingAutoPlayId;
+
+  /// Marks [item] as the thing to start once it can be started.
+  ///
+  /// Only ever called with the player idle. Nothing is interrupted, and
+  /// if the user starts something else in the meantime the intention is
+  /// quietly dropped — they have answered the question themselves.
+  /// Whether a link that has just arrived should start by itself.
+  ///
+  /// [playing] is whether audio is actually running, *not* whether an
+  /// item is loaded. A restored session leaves the last item loaded but
+  /// paused, so reading "loaded" as "busy" turned this off on every
+  /// launch after the first: nothing was ever interrupted because
+  /// nothing was ever started. Someone paused is not someone listening,
+  /// and the link they just shared is the more recent thing they asked
+  /// for.
+  static bool wantsAutoPlay({required bool enabled, required bool playing}) =>
+      enabled && !playing;
+
+  void _autoPlay(QueueItem item) {
+    if (!wantsAutoPlay(
+      enabled: settings.autoPlayOnAdd,
+      playing: player.playing,
+    )) {
+      return;
+    }
+    _pendingAutoPlayId = item.id;
+    // The stream is what makes this feel immediate rather than eventual.
+    // Without one the item still starts — just when its download lands.
+    unawaited(queue.ensurePreview(item.id));
+  }
+
+  /// Runs on every queue change, and starts the pending item the moment
+  /// it has a file or a stream behind it.
+  void _maybeStartPending() {
+    final id = _pendingAutoPlayId;
+    if (id == null) return;
+
+    // Something else is playing now, so the moment has passed: starting
+    // would interrupt a choice the user made more recently than this one.
+    // Again playing, not loaded: see [_autoPlay].
+    if (player.playing && player.current?.id != id) {
+      _pendingAutoPlayId = null;
+      return;
+    }
+
+    final item = queue.byId(id);
+    if (item == null) {
+      _pendingAutoPlayId = null;
+      return;
+    }
+    if (!item.canStartNow) return;
+
+    _pendingAutoPlayId = null;
+    DebugLogger.log('AppServices', 'auto-playing ${item.title}');
+    unawaited(player.playItem(item));
+  }
+
   /// Android only: registers the media session that keeps playback alive
   /// with the screen off. Desktop has no equivalent and needs none — the
   /// process is not frozen when its window loses focus.
@@ -221,9 +316,11 @@ class AppServices {
       case AddOutcome.added:
         if (item != null) {
           // A share carries no mode of its own, so it takes the default
-          // the user set in Settings.
+          // the user set in Settings. Set before the auto-play below,
+          // which resolves a stream for whichever mode this is.
           item.mode = settings.defaultMode;
           shareFeedback.value = 'Queued: ${item.title}';
+          _autoPlay(item);
         }
       case AddOutcome.duplicate:
         shareFeedback.value = 'Already in the queue.';
@@ -258,16 +355,27 @@ class AppServices {
     final item = result.item;
     if (result.outcome == AddOutcome.added && item != null) {
       item.mode = mode ?? settings.defaultMode;
+      // Typed, pasted or shared, it is the same request: this is the
+      // thing the user wants to watch.
+      _autoPlay(item);
     }
     return result;
   }
 
   /// Queues the entries of a playlist the user has accepted.
+  ///
+  /// With nothing playing, the first entry starts — the same rule a
+  /// single share follows. Deliberately the first and not the whole
+  /// run: the rest download in order behind it.
   Future<AddAllResult> addPlaylist(
     List<PlaylistEntry> entries, {
     PlaybackMode? mode,
-  }) =>
-      queue.addAll(entries, mode: mode ?? settings.defaultMode);
+  }) async {
+    final result =
+        await queue.addAll(entries, mode: mode ?? settings.defaultMode);
+    if (result.added.isNotEmpty) _autoPlay(result.added.first);
+    return result;
+  }
 
   /// Takes on a queue scanned from another device's QR codes.
   ///
@@ -292,6 +400,8 @@ class AppServices {
   }
 
   Future<void> dispose() async {
+    queue.removeListener(_maybeStartPending);
+    network.dispose();
     ytdlp.dispose();
     await _shareIntake?.dispose();
     await _audioHandler?.dispose();

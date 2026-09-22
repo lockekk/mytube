@@ -23,10 +23,27 @@ class DesktopTools {
 
   String? _ytdlp;
   String? _ffmpeg;
+  String? _jsRuntime;
   bool _resolved = false;
 
   String? get ytdlpPath => _ytdlp;
   String? get ffmpegPath => _ffmpeg;
+
+  /// The JavaScript engine yt-dlp should use, as `name:path`, or null if
+  /// the machine has none.
+  String? get jsRuntimePath => _jsRuntime;
+
+  /// Passed to every yt-dlp invocation.
+  ///
+  /// YouTube hides a challenge (the `n` parameter) in its player
+  /// JavaScript, and a URL extracted without solving it is *throttled*:
+  /// it answers 206 to a small read and 403 to a real one. Downloads
+  /// survive that because yt-dlp retries and re-extracts; a URL handed
+  /// to the player does not, and fails silently — it opens, buffers,
+  /// and produces nothing. yt-dlp only enables deno by default, so a
+  /// machine with node installed still needs telling.
+  List<String> get jsRuntimeArgs =>
+      _jsRuntime == null ? const [] : ['--js-runtimes', _jsRuntime!];
 
   /// Directory holding app-installed tool copies.
   Future<Directory> managedDir() async {
@@ -43,8 +60,63 @@ class DesktopTools {
     final managed = await managedDir();
     _ytdlp = await _locate('yt-dlp', managed);
     _ffmpeg = await _locate('ffmpeg', managed);
+    _jsRuntime = await _locateJsRuntime(managed);
     _resolved = true;
-    DebugLogger.log(_tag, 'resolved yt-dlp=$_ytdlp ffmpeg=$_ffmpeg');
+    DebugLogger.log(_tag,
+        'resolved yt-dlp=$_ytdlp ffmpeg=$_ffmpeg js=$_jsRuntime');
+  }
+
+  /// Engines yt-dlp can drive, best-supported first.
+  static const _jsRuntimes = ['deno', 'node', 'bun'];
+
+  /// Finds a JavaScript engine and returns it as yt-dlp spells it,
+  /// `name:path`. Null is a normal answer — everything still works,
+  /// just without a stream URL worth offering.
+  Future<String?> _locateJsRuntime(Directory managed) async {
+    for (final name in _jsRuntimes) {
+      final exe = Platform.isWindows ? '$name.exe' : name;
+      final found = await _locate(name, managed) ??
+          (name == 'node' ? await _nodeFromVersionManager(exe) : null);
+      if (found != null) {
+        DebugLogger.log(_tag, 'javascript runtime: $name at $found');
+        return '$name:$found';
+      }
+    }
+    DebugLogger.log(_tag,
+        'no javascript runtime; stream URLs will be throttled');
+    return null;
+  }
+
+  /// nvm, fnm and friends keep node under a per-version directory that
+  /// only a shell profile puts on `PATH` — which a windowed app never
+  /// reads. Newest version wins.
+  Future<String?> _nodeFromVersionManager(String exe) async {
+    final home = Platform.environment['HOME'];
+    if (home == null) return null;
+    final roots = [
+      p.join(home, '.nvm', 'versions', 'node'),
+      p.join(home, '.local', 'share', 'fnm', 'node-versions'),
+      p.join(home, '.volta', 'tools', 'image', 'node'),
+    ];
+    for (final root in roots) {
+      final dir = Directory(root);
+      if (!await dir.exists()) continue;
+      final versions = (await dir.list().toList())
+          .whereType<Directory>()
+          .map((d) => d.path)
+          .toList()
+        ..sort();
+      for (final version in versions.reversed) {
+        // fnm nests one deeper, under `installation`.
+        for (final candidate in [
+          p.join(version, 'bin', exe),
+          p.join(version, 'installation', 'bin', exe),
+        ]) {
+          if (await File(candidate).exists()) return candidate;
+        }
+      }
+    }
+    return null;
   }
 
   Future<String?> _locate(String name, Directory managed) async {

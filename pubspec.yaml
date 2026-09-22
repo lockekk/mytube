@@ -2,7 +2,7 @@ name: mytube
 description: "A share-to-queue YouTube downloader and offline player."
 publish_to: 'none'
 
-version: 0.1.0+1
+version: 0.2.0+1
 
 environment:
   sdk: ^3.11.4
@@ -49,6 +49,10 @@ dependencies:
 
   # Scanning the same code back in. CameraX + ML Kit on Android.
   mobile_scanner: ^7.2.0
+
+  # Telling Wi-Fi from cellular, so streaming a video before its download
+  # lands can be held back on a metered connection.
+  connectivity_plus: ^6.1.0
 
   path: ^1.9.1
   path_provider: ^2.1.5

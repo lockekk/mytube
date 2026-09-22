@@ -6,6 +6,7 @@ import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
 import 'merged_progress.dart';
 import 'playlist_probe.dart';
+import 'stream_probe.dart';
 import 'ytdlp_backend.dart';
 
 /// Android yt-dlp, running in-process.
@@ -62,6 +63,33 @@ class YtdlpAndroidBackend implements YtdlpBackend {
   Future<String> update() async {
     final status = await _method.invokeMethod<String>('update');
     return status ?? 'Update finished.';
+  }
+
+  @override
+  Future<StreamSource> resolveStream(String url, PlaybackMode mode) async {
+    try {
+      // Kotlin runs yt-dlp; the templates and the parse stay here, so
+      // both platforms resolve a preview the same way. The probe runs on
+      // its own executor over there — it must not queue behind the
+      // download it is trying to get ahead of.
+      final out = await _method.invokeMethod<String>('streamUrl', {
+        'url': url,
+        'format': YtdlpBackend.previewFormat(mode),
+        'urlTemplate': '${StreamProbe.urlPrefix}%(urls)s',
+        'headerTemplate': '${StreamProbe.headerPrefix}%(http_headers)j',
+        'titleTemplate': '${StreamProbe.titlePrefix}%(title)s',
+      });
+      final source = StreamProbe.parse(out ?? '');
+      if (source == null) {
+        throw const YtdlpException('Nothing to stream for that link.');
+      }
+      return source;
+    } on PlatformException catch (e) {
+      throw YtdlpException(
+        e.message ?? 'Could not resolve a stream for that link.',
+        upgradeSuggested: e.code == 'upgrade_suggested',
+      );
+    }
   }
 
   @override
@@ -147,6 +175,7 @@ class YtdlpAndroidBackend implements YtdlpBackend {
           videoId: map['videoId'] as String?,
           durationSeconds: (map['durationSeconds'] as num?)?.toInt(),
           fileSizeBytes: (map['fileSizeBytes'] as num?)?.toInt(),
+          webpageUrl: map['webpageUrl'] as String?,
         ));
       } on PlatformException catch (e) {
         if (e.code == 'cancelled') {

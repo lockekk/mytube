@@ -271,7 +271,24 @@ class _HomePageState extends State<HomePage> {
   /// Starts [item]. No navigation: the player pane sits at the top of
   /// this screen, so playing something is visible where the user
   /// already is.
-  Future<void> _play(QueueItem item) => _services.player.playItem(item);
+  ///
+  /// An item whose download has not landed is started from a stream
+  /// instead, resolving one first if the tap got here before the probe
+  /// did. That costs a second or so and is why the row stays tappable
+  /// while it is still downloading.
+  Future<void> _play(QueueItem item) async {
+    final player = _services.player;
+    if (item.canStartNow) return player.playItem(item);
+
+    await _services.queue.ensurePreview(item.id);
+    // Still nothing: the probe failed, or the setting and the connection
+    // between them said no. Either way the item plays when it lands.
+    if (!item.canStartNow) {
+      _toast('Not ready yet — it will play when the download finishes.');
+      return;
+    }
+    await player.playItem(item);
+  }
 
   Future<void> _remove(QueueItem item) async {
     await _services.player.forget(item.id);
@@ -629,7 +646,8 @@ class _QueueList extends StatelessWidget {
     final items = services.queue.items;
     if (items.isEmpty) return const _EmptyState();
 
-    final currentId = services.player.current?.id;
+    final player = services.player;
+    final currentId = player.current?.id;
 
     return ReorderableListView.builder(
       padding: const EdgeInsets.fromLTRB(
@@ -654,6 +672,15 @@ class _QueueList extends StatelessWidget {
             item: item,
             index: index,
             isCurrent: item.id == currentId,
+            // Only the playing row carries a playback line; on every
+            // other row the number would be the last position it was
+            // left at, which is not what a line reads as.
+            playProgress: item.id == currentId ? player.progress : null,
+            isStreaming: item.id == currentId && player.isStreaming,
+            // Keeps a row that has not been previewed yet tappable, so
+            // "start this one now" is not limited to whichever item the
+            // queue happened to probe.
+            canStream: services.canStreamNow(),
             onPlay: () => onPlay(item),
             onRemove: () => onRemove(item),
             onRetry: () => onRetry(item),

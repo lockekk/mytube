@@ -23,6 +23,13 @@ Runs on **Android**, **Linux** and **macOS**.
   instead when a smaller file matters more than the picture. MyTube
   keeps yt-dlp updated by itself, which is what keeps downloads working
   as YouTube changes.
+- **Watch before it has downloaded.** Share a link and it starts playing
+  in a second or two, streaming while the full-quality file downloads
+  behind it. When the file lands MyTube swaps to it, keeping your place.
+  Settings → Playback decides when: **Off**, **Wi-Fi only** (the
+  default) or **Always**. With nothing playing, a link you add starts on
+  its own; if something is already playing, it just downloads and waits
+  its turn.
 - **Video or audio.** Every item has a mode. Video keeps the picture;
   audio downloads just the sound, which is roughly a tenth of the size
   and perfect for talks, podcasts and music.
@@ -36,7 +43,10 @@ Runs on **Android**, **Linux** and **macOS**.
   restarting the countdown.
 - **Manage the queue.** Drag items into the order you want, switch any
   item between video and audio, retry the ones that failed, and remove
-  what you're done with. Drag the divider between the player and the
+  what you're done with. Each row carries a thin line: how far the
+  download has got, and — on the row that is playing — how far in you
+  are, which stays readable once the transport controls have hidden
+  themselves. Drag the divider between the player and the
   queue to give either one more room.
 - **Hand the queue to your phone.** The desktop app shows the queue as a
   QR code; MyTube on the phone reads it and takes the list on, either
@@ -120,8 +130,12 @@ Settings → Downloader shows the version in use and whether it is
 current, and has a **Check** button if you want to look right now. You
 can turn the automatic update off there.
 
-If a download still fails, its row shows the actual error and a retry
-button; **Show error** in the row menu gives the full text.
+A download that fails is retried three times on its own, a few seconds
+apart, and the row says so while it happens — most failures are a
+dropped connection rather than anything you need to act on. If it still
+fails, the row shows the actual error and a retry button; tapping it
+buys another three automatic attempts. **Show error** in the row menu
+gives the full text.
 
 ## Desktop
 

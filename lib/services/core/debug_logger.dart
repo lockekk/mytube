@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 
 /// Tagged console logging. Developer-facing only — never localized, and
@@ -7,7 +9,15 @@ class DebugLogger {
 
   /// Release builds stay quiet; flip this from a debug console to trace a
   /// download that misbehaves on a real device.
-  static bool verbose = kDebugMode;
+  ///
+  /// `MYTUBE_VERBOSE=1` turns it on without a debug build, which matters
+  /// because the app is meant to be *run* released — a debug engine
+  /// behaves differently around the yt-dlp bridge and playback, so
+  /// "reproduce it in debug" is not always an option. Without this, the
+  /// only builds that could be diagnosed were the ones that did not
+  /// reproduce the problem.
+  static bool verbose =
+      kDebugMode || Platform.environment['MYTUBE_VERBOSE'] == '1';
 
   static void log(String tag, String message) {
     if (!verbose) return;

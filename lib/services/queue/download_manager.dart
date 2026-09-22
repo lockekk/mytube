@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 
 import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
@@ -11,6 +12,7 @@ import '../storage/storage_service.dart';
 import '../ytdlp/youtube_url.dart';
 import '../ytdlp/ytdlp_backend.dart';
 import 'queue_order.dart';
+import 'retry_policy.dart';
 
 /// Outcome of [DownloadManager.add], so the caller can tell the user
 /// whether anything actually happened.
@@ -102,9 +104,52 @@ class AddAllResult {
 class DownloadManager extends ChangeNotifier {
   static const _tag = 'DownloadManager';
 
-  DownloadManager(this._backend);
+  /// [retryDelay] decides how long to wait before each automatic retry,
+  /// and returns null once they are spent. Injected rather than called
+  /// statically so a schedule that takes twenty seconds in life can be
+  /// exercised in milliseconds by a test.
+  /// [reachable] decides whether a resolved stream is one the player can
+  /// actually open. Injected so tests need no network.
+  DownloadManager(
+    this._backend, {
+    Duration? Function(int retriesSoFar)? retryDelay,
+    Future<bool> Function(StreamSource)? reachable,
+  })  : _retryDelay = retryDelay ?? RetryPolicy.delayAfter,
+        _reachable = reachable ?? _fetchable;
 
   final YtdlpBackend _backend;
+  final Duration? Function(int retriesSoFar) _retryDelay;
+  final Future<bool> Function(StreamSource) _reachable;
+
+  /// Asks the CDN for one byte.
+  ///
+  /// Resolving a URL and being *served* by it are different things. A
+  /// signed media URL can come back from a perfectly successful probe
+  /// and then answer 403 to the player — the signature did not cover
+  /// this client, the edge refuses, the token has already been spent.
+  /// Handed to mpv, that failure is silent: the stream opens, buffers,
+  /// and produces nothing, so the user waits longer than if the feature
+  /// had never existed.
+  ///
+  /// One range request settles it in a few hundred milliseconds, which
+  /// is cheap against the seconds the probe itself took.
+  static Future<bool> _fetchable(StreamSource source) async {
+    try {
+      final request = http.Request('GET', Uri.parse(source.url))
+        ..headers.addAll({...source.headers, 'Range': 'bytes=0-0'})
+        ..followRedirects = true;
+      final response = await http.Client()
+          .send(request)
+          .timeout(const Duration(seconds: 6));
+      // Drained rather than read: the body is one byte and the socket
+      // should not be left open on a request made only for its status.
+      unawaited(response.stream.drain<void>().catchError((Object _) {}));
+      return response.statusCode >= 200 && response.statusCode < 300;
+    } catch (_) {
+      // No network, DNS, TLS, timeout — all the same answer here.
+      return false;
+    }
+  }
   final _items = <QueueItem>[];
 
   YtdlpDownload? _current;
@@ -121,6 +166,47 @@ class DownloadManager extends ChangeNotifier {
 
   bool _loaded = false;
   Timer? _saveDebounce;
+
+  /// Pending automatic retries, by item id. Held so removing an item, or
+  /// the user retrying it by hand, cancels the wait rather than racing
+  /// it — a stale timer firing after a removal would re-queue a row the
+  /// list no longer has.
+  final _retryTimers = <String, Timer>{};
+
+  /// When each in-flight item started, so the log can say which of the
+  /// two routes to playback actually won and by how much. The whole
+  /// feature is a race; without numbers a lost race and a broken path
+  /// look identical.
+  final _raceClocks = <String, Stopwatch>{};
+
+  /// Preview resolutions in flight, by item id, so two callers asking
+  /// for the same item share one round trip instead of racing.
+  final _previewWork = <String, Future<void>>{};
+
+  /// Whether a stream preview may be resolved at all right now. Set by
+  /// the owner from the user's setting and the connection in use; the
+  /// queue itself has no business knowing about Wi-Fi.
+  ///
+  /// Null means no, which is the safe answer before anything wires it.
+  bool Function()? previewAllowed;
+
+  /// Called when an item's file lands, so the player can swap a stream
+  /// it is part-way through for the real thing.
+  void Function(QueueItem item)? onReady;
+
+  /// True once [dispose] has run.
+  ///
+  /// A download, a retry timer and a preview probe all outlive the call
+  /// that started them, and any of the three can land after the app has
+  /// torn its services down. Notifying then throws, so every
+  /// notification goes through [_notify] rather than straight to
+  /// [notifyListeners].
+  bool _disposed = false;
+
+  void _notify() {
+    if (_disposed) return;
+    notifyListeners();
+  }
 
   List<QueueItem> get items => List.unmodifiable(_items);
   bool get isPaused => _paused;
@@ -162,7 +248,7 @@ class DownloadManager extends ChangeNotifier {
     }
     await _reconcileWithDisk();
     _loaded = true;
-    notifyListeners();
+    _notify();
     unawaited(_pump());
   }
 
@@ -240,7 +326,7 @@ class DownloadManager extends ChangeNotifier {
     // shared in from another app is the next thing to watch, not a
     // reason to interrupt the one already running.
     _items.insert(QueueOrder.insertIndex(_items, nowPlayingId), item);
-    notifyListeners();
+    _notify();
     _scheduleSave();
     unawaited(_pump());
     return AddResult(AddOutcome.added, item);
@@ -292,7 +378,7 @@ class DownloadManager extends ChangeNotifier {
 
     DebugLogger.log(_tag,
         'added ${added.length} of ${entries.length} playlist entries');
-    notifyListeners();
+    _notify();
     _scheduleSave();
     unawaited(_pump());
     return AddAllResult(added, duplicates);
@@ -312,10 +398,11 @@ class DownloadManager extends ChangeNotifier {
   Future<void> remove(String id) async {
     final item = byId(id);
     if (item == null) return;
+    _cancelRetry(id);
     if (_currentItemId == id) await _cancelCurrent();
     await StorageService.instance.deleteFile(item.filePath);
     _items.removeWhere((i) => i.id == id);
-    notifyListeners();
+    _notify();
     _scheduleSave();
     unawaited(_pump());
   }
@@ -332,7 +419,7 @@ class DownloadManager extends ChangeNotifier {
 
     final item = _items.removeAt(oldIndex);
     _items.insert(target, item);
-    notifyListeners();
+    _notify();
     _scheduleSave();
   }
 
@@ -346,8 +433,27 @@ class DownloadManager extends ChangeNotifier {
     final item = byId(id);
     if (item == null || item.mode == mode) return;
 
-    final refetch = item.needsRefetchFor(mode) || _currentItemId == id;
+    // A pending retry belongs to the old mode's download, so the wait is
+    // cancelled — and the item put back in the queue, or it would sit in
+    // [ItemState.retrying] with no timer left to move it on.
+    final wasRetrying = item.state == ItemState.retrying;
+    _cancelRetry(id);
+
+    final refetch =
+        item.needsRefetchFor(mode) || _currentItemId == id || wasRetrying;
     item.mode = mode;
+    // Resolved against the streams the *old* mode asked for, so it is
+    // the wrong media now — an audio preview for an item the user just
+    // asked to see.
+    item.preview = null;
+
+    if (wasRetrying) {
+      item
+        ..state = ItemState.queued
+        ..retries = 0
+        ..error = null
+        ..progress = 0;
+    }
 
     if (_currentItemId == id) {
       // The running download is fetching the wrong streams now.
@@ -365,7 +471,7 @@ class DownloadManager extends ChangeNotifier {
         ..progress = 0
         ..state = ItemState.queued;
     }
-    notifyListeners();
+    _notify();
     // Written straight away rather than debounced: this is a deliberate
     // choice by the user, it happens rarely, and it is exactly the kind
     // of change that must survive the app being closed right after.
@@ -373,15 +479,23 @@ class DownloadManager extends ChangeNotifier {
     if (refetch) unawaited(_pump());
   }
 
+  /// Puts a failed item back in the queue at the user's request.
+  ///
+  /// Resets the automatic counter, so a tap buys another full round of
+  /// retries rather than landing on an exhausted one — which is the
+  /// difference between a button that does something and a button that
+  /// fails again immediately.
   Future<void> retry(String id) async {
     final item = byId(id);
     if (item == null || item.state == ItemState.downloading) return;
+    _cancelRetry(id);
     item
       ..state = ItemState.queued
       ..error = null
       ..upgradeSuggested = false
+      ..retries = 0
       ..progress = 0;
-    notifyListeners();
+    _notify();
     _scheduleSave();
     unawaited(_pump());
   }
@@ -398,8 +512,12 @@ class DownloadManager extends ChangeNotifier {
   /// queue, so a clear before it would leave that one entry behind.
   Future<void> clearAll() async {
     await _cancelCurrent();
+    for (final timer in _retryTimers.values) {
+      timer.cancel();
+    }
+    _retryTimers.clear();
     _items.clear();
-    notifyListeners();
+    _notify();
     // Mark it owed before flushing. [flush] writes only what [_scheduleSave]
     // has marked dirty, so clearing and flushing on its own emptied the list
     // in memory and left every entry sitting in the queue file -- which the
@@ -411,7 +529,7 @@ class DownloadManager extends ChangeNotifier {
   void setPaused(bool paused) {
     if (_paused == paused) return;
     _paused = paused;
-    notifyListeners();
+    _notify();
     if (!paused) unawaited(_pump());
   }
 
@@ -422,6 +540,130 @@ class DownloadManager extends ChangeNotifier {
     if (item == null || item.positionSeconds == seconds) return;
     item.positionSeconds = seconds;
     _scheduleSave();
+  }
+
+  /// Resolves a stream URL for [id], so it can be played before its
+  /// download finishes.
+  ///
+  /// Cheap to call repeatedly: a fresh preview is kept, an in-flight
+  /// resolution is shared, and a refusal is silent. Failing to resolve
+  /// one is not an error anybody needs to see — it costs the user the
+  /// wait they would have had anyway.
+  Future<void> ensurePreview(String id) {
+    final existing = _previewWork[id];
+    if (existing != null) return existing;
+
+    final item = byId(id);
+    if (item == null || item.isPlayable) return Future.value();
+    if (item.preview?.isFresh ?? false) return Future.value();
+    if (!(previewAllowed?.call() ?? false)) return Future.value();
+
+    final work = _resolvePreview(item).whenComplete(() {
+      _previewWork.remove(id);
+    });
+    _previewWork[id] = work;
+    return work;
+  }
+
+  /// Tries the probe, giving it the same automatic retries a download
+  /// gets. Silent throughout: the download behind it is the real answer,
+  /// and this is only ever trying to beat it.
+  Future<void> _resolvePreview(QueueItem item) async {
+    for (var attempt = 0;; attempt++) {
+      // Re-checked each time round: the item can be removed, finish
+      // downloading, or the connection can go metered, while a retry
+      // is still waiting.
+      if (byId(item.id) == null || item.isPlayable) return;
+      if (!(previewAllowed?.call() ?? false)) return;
+
+      try {
+        final probe = Stopwatch()..start();
+        final source = await _backend.resolveStream(item.url, item.mode);
+        item.preview = StreamPreview(
+          url: source.url,
+          audioUrl: source.audioUrl,
+          headers: source.headers,
+        );
+        // Only over the placeholder. A fresh item is titled with its own
+        // URL, and the download's answer is the authoritative one — this
+        // just stops the row, the player and the media session reading
+        // out a googlevideo link for the seconds in between.
+        final title = source.title;
+        if (title != null && item.title == item.url) item.title = title;
+        DebugLogger.log(
+            _tag,
+            'preview ready at ${_sinceStart(item.id)} '
+            '(resolve ${probe.elapsedMilliseconds}ms): ${item.title}');
+        // Deliberately *not* verified before it is offered. A pre-flight
+        // fetch was tried and removed: it put another round trip on the
+        // critical path, and a false negative — an edge that refuses a
+        // bare range request but serves mpv perfectly well — silently
+        // disabled the whole feature with nothing in the log to say so.
+        // The player's watchdog is the safer guard: it costs nothing
+        // when the stream works, and when it does not the file is
+        // adopted anyway, which is exactly the old behaviour.
+        unawaited(_warnIfUnreachable(item, source));
+        _notify();
+        return;
+      } on YtdlpException catch (e) {
+        final wait = _retryDelay(attempt);
+        DebugLogger.log(
+            _tag,
+            'preview failed at ${_sinceStart(item.id)} for ${item.url}: ${e.message}'
+            '${wait == null ? '; giving up' : '; retrying in ${wait.inSeconds}s'}');
+        if (wait == null) return;
+        await Future<void>.delayed(wait);
+      } catch (e, s) {
+        DebugLogger.error(_tag, e, s);
+        return;
+      }
+    }
+  }
+
+  /// Puts [item] back in the queue after a wait, or gives up and leaves
+  /// it failed for the user to deal with.
+  ///
+  /// The row stays visible as [ItemState.retrying] throughout, so a
+  /// failure that is about to be handled does not look like one that
+  /// needs a tap.
+  void _scheduleRetry(QueueItem item, String message, bool upgradeSuggested) {
+    final wait = _retryDelay(item.retries);
+    if (wait == null) {
+      item
+        ..state = ItemState.failed
+        ..error = message
+        ..upgradeSuggested = upgradeSuggested;
+      DebugLogger.log(_tag, 'gave up on ${item.url} after ${item.retries} retries');
+      return;
+    }
+
+    item
+      ..retries += 1
+      ..state = ItemState.retrying
+      ..error = message
+      ..upgradeSuggested = upgradeSuggested
+      ..progress = 0;
+    DebugLogger.log(_tag,
+        'retry ${item.retries}/${RetryPolicy.maxRetries} for ${item.url} in ${wait.inSeconds}s');
+
+    _retryTimers[item.id]?.cancel();
+    _retryTimers[item.id] = Timer(wait, () {
+      _retryTimers.remove(item.id);
+      // Gone, or dealt with by hand while the timer ran.
+      final live = byId(item.id);
+      if (live == null || live.state != ItemState.retrying) return;
+      live
+        ..state = ItemState.queued
+        ..error = null;
+      _notify();
+      unawaited(_pump());
+    });
+  }
+
+  /// Drops any pending retry for [id]. Called wherever an item stops
+  /// being the thing the timer was scheduled for.
+  void _cancelRetry(String id) {
+    _retryTimers.remove(id)?.cancel();
   }
 
   Future<void> _cancelCurrent() async {
@@ -437,12 +679,12 @@ class DownloadManager extends ChangeNotifier {
         ..state = ItemState.queued
         ..progress = 0;
     }
-    notifyListeners();
+    _notify();
   }
 
   /// Starts the next queued item, if nothing is already running.
   Future<void> _pump() async {
-    if (_paused || _current != null || !_loaded) return;
+    if (_paused || _current != null || !_loaded || _disposed) return;
 
     final next = QueueOrder.nextToDownload(_items, nowPlayingId);
     if (next == null) return;
@@ -459,7 +701,14 @@ class DownloadManager extends ChangeNotifier {
       ..progress = 0
       ..error = null;
     _currentItemId = item.id;
-    notifyListeners();
+    _notify();
+
+    _raceClocks[item.id] = Stopwatch()..start();
+
+    // The item being fetched is the one the user is most likely to want
+    // to start, so its preview is resolved alongside. Not awaited: the
+    // download must not wait on it, and failing costs nothing.
+    unawaited(ensurePreview(item.id));
 
     final download = _backend.start(
       url: item.url,
@@ -473,7 +722,7 @@ class DownloadManager extends ChangeNotifier {
         // must not resurrect its row.
         if (_currentItemId != item.id) return;
         if (progress.fraction != null) item.progress = progress.fraction!;
-        notifyListeners();
+        _notify();
       },
     );
     _current = download;
@@ -487,35 +736,57 @@ class DownloadManager extends ChangeNotifier {
         ..videoId = result.videoId ?? item.videoId
         ..durationSeconds = result.durationSeconds ?? item.durationSeconds
         ..fileSizeBytes = result.fileSizeBytes
+        // yt-dlp's own answer for which video this file is, which is the
+        // only authority when the queued link named a collection.
+        ..webpageUrl = result.webpageUrl ?? item.webpageUrl
         ..audioOnlyFile = item.mode == PlaybackMode.audio
         ..progress = 1
+        ..retries = 0
+        // The file is here; nothing should reach for the stream again.
+        ..preview = null
         ..error = null;
-      DebugLogger.log(_tag, 'ready: ${item.title}');
+      DebugLogger.log(_tag, 'file ready at ${_sinceStart(item.id)}: ${item.title}');
+      // Before the notify below, so a player part-way through the
+      // stream swaps to the file in the same frame the row turns ready.
+      onReady?.call(item);
     } on YtdlpCancelled {
       // _cancelCurrent already put the item back in the queue; a mode
       // switch or a removal is driving this, not a failure.
       DebugLogger.log(_tag, 'cancelled: ${item.url}');
     } on YtdlpException catch (e) {
-      item
-        ..state = ItemState.failed
-        ..error = e.message
-        ..upgradeSuggested = e.upgradeSuggested;
       DebugLogger.log(_tag, 'failed: ${item.url}: ${e.message}');
+      _scheduleRetry(item, e.message, e.upgradeSuggested);
     } catch (e, s) {
-      item
-        ..state = ItemState.failed
-        ..error = '$e';
       DebugLogger.error(_tag, e, s);
+      _scheduleRetry(item, '$e', false);
     } finally {
       if (_currentItemId == item.id) {
         _current = null;
         _currentItemId = null;
       }
-      notifyListeners();
+      _raceClocks.remove(item.id);
+      _notify();
       _scheduleSave();
     }
 
     await _pump();
+  }
+
+  /// Asks the CDN for one byte purely so the log can say whether a
+  /// stream that produced nothing was refused or merely slow. Never
+  /// gates anything: by the time it answers, the player may already be
+  /// playing.
+  Future<void> _warnIfUnreachable(QueueItem item, StreamSource source) async {
+    if (await _reachable(source)) return;
+    DebugLogger.log(
+        _tag, 'note: the CDN refused a test byte for ${item.title}');
+  }
+
+  /// How long [id] has been racing, for the log. `?` once the clock has
+  /// been cleared, which only happens after the download settles.
+  String _sinceStart(String id) {
+    final clock = _raceClocks[id];
+    return clock == null ? '?' : '${clock.elapsedMilliseconds}ms';
   }
 
   /// Writes are debounced because progress ticks arrive several times a
@@ -562,9 +833,14 @@ class DownloadManager extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     // Cancelling the debounce alone would throw away a save that is
     // still owed, so write it first.
     unawaited(flush());
+    for (final timer in _retryTimers.values) {
+      timer.cancel();
+    }
+    _retryTimers.clear();
     super.dispose();
   }
 }

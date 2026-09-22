@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
 import '../../models/queue_item.dart';
+import '../../services/queue/retry_policy.dart';
 import '../../services/storage/storage_service.dart';
 import '../theme/app_theme.dart';
 
@@ -16,6 +20,9 @@ class QueueTile extends StatelessWidget {
     required this.onRemove,
     required this.onRetry,
     required this.onSelectMode,
+    this.playProgress,
+    this.isStreaming = false,
+    this.canStream = false,
   });
 
   final QueueItem item;
@@ -23,6 +30,24 @@ class QueueTile extends StatelessWidget {
 
   /// True for the item the player currently holds.
   final bool isCurrent;
+
+  /// How far through this item playback is, 0..1, or null when it is not
+  /// the one playing or no duration is known yet.
+  ///
+  /// The reason this exists: the transport controls hide themselves, and
+  /// with them the only other place the position is shown. A line on the
+  /// row means the user can see how far in they are without tapping
+  /// anything first.
+  final double? playProgress;
+
+  /// True when this item is playing from the network because its
+  /// download has not landed yet.
+  final bool isStreaming;
+
+  /// True when the setting and the connection between them allow
+  /// streaming, so a row with no file and no preview yet is still worth
+  /// a tap — [onPlay] resolves one first.
+  final bool canStream;
 
   final VoidCallback onPlay;
   final VoidCallback onRemove;
@@ -40,7 +65,12 @@ class QueueTile extends StatelessWidget {
     return Card(
       child: InkWell(
         borderRadius: BorderRadius.circular(AppTheme.radius),
-        onTap: item.isPlayable ? onPlay : null,
+        // Not just [isPlayable]: an item with a stream resolved can be
+        // started now, which is the whole point of resolving one — and
+        // one that has not been probed yet can still be, on the tap.
+        onTap: item.canStartNow || (canStream && item.state != ItemState.failed)
+            ? onPlay
+            : null,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(4, 8, 8, 8),
           child: Row(
@@ -75,18 +105,16 @@ class QueueTile extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 3),
-                    _Subtitle(item: item),
-                    if (item.state == ItemState.downloading) ...[
+                    _Subtitle(item: item, isStreaming: isStreaming),
+                    if (_showsLine) ...[
                       const SizedBox(height: 6),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(3),
-                        child: LinearProgressIndicator(
-                          // A download reports no percentage until the
-                          // total size is known, and an indeterminate bar
-                          // says "working" better than a stuck 0%.
-                          value: item.progress > 0 ? item.progress : null,
-                          minHeight: 3,
-                        ),
+                      _ProgressLine(
+                        play: playProgress,
+                        download: item.state == ItemState.downloading
+                            ? item.progress
+                            : null,
+                        indeterminate: item.state == ItemState.downloading &&
+                            item.progress <= 0,
                       ),
                     ],
                   ],
@@ -95,7 +123,9 @@ class QueueTile extends StatelessWidget {
               const SizedBox(width: 4),
               // Retrying is the one thing a failed row is nearly always
               // for, so it gets its own button rather than hiding a tap
-              // deep inside the menu.
+              // deep inside the menu. Not offered while the app is still
+              // retrying by itself: the button would be asking the user
+              // to do something already in hand.
               if (item.state == ItemState.failed)
                 IconButton(
                   onPressed: onRetry,
@@ -109,12 +139,84 @@ class QueueTile extends StatelessWidget {
                 ),
               _Menu(
                 item: item,
+                canStream: canStream,
                 onRemove: onRemove,
                 onPlay: onPlay,
                 onSelectMode: onSelectMode,
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  /// A line is worth the two pixels whenever it would say something:
+  /// how far playback has got, or how far the download has.
+  bool get _showsLine =>
+      playProgress != null || item.state == ItemState.downloading;
+}
+
+/// The thin line under a queue row.
+///
+/// Carries up to two things at once, because an item can be playing
+/// from the network while its file is still arriving: the download fills
+/// a faint track behind, and playback draws a solid line in front. Seen
+/// together they say "you are here, and it has fetched this far", which
+/// is exactly what someone glancing at a row with the controls hidden
+/// wants to know.
+class _ProgressLine extends StatelessWidget {
+  const _ProgressLine({
+    required this.play,
+    required this.download,
+    required this.indeterminate,
+  });
+
+  final double? play;
+  final double? download;
+
+  /// A download reports no percentage until the total size is known, and
+  /// a moving bar says "working" better than a stuck 0%.
+  final bool indeterminate;
+
+  static const _height = 3.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    if (indeterminate && play == null) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(_height),
+        child: const LinearProgressIndicator(minHeight: _height),
+      );
+    }
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(_height),
+      child: SizedBox(
+        height: _height,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ColoredBox(color: scheme.surfaceContainerHighest),
+            if (download != null)
+              FractionallySizedBox(
+                alignment: Alignment.centerLeft,
+                widthFactor: download!.clamp(0.0, 1.0),
+                // Behind the playhead and deliberately quiet: how much
+                // has been fetched is context, not the headline.
+                child: ColoredBox(
+                  color: scheme.primary.withValues(alpha: 0.28),
+                ),
+              ),
+            if (play != null)
+              FractionallySizedBox(
+                alignment: Alignment.centerLeft,
+                widthFactor: play!.clamp(0.0, 1.0),
+                child: ColoredBox(color: scheme.primary),
+              ),
+          ],
         ),
       ),
     );
@@ -146,6 +248,12 @@ class _StateBadge extends StatelessWidget {
       case ItemState.failed:
         icon = LucideIcons.alertCircle;
         color = scheme.error;
+      case ItemState.retrying:
+        // Deliberately not the error colour: the app is handling this,
+        // and a red row would ask the user to do something about a
+        // failure that is already being dealt with.
+        icon = LucideIcons.rotateCcw;
+        color = scheme.tertiary;
     }
 
     return Container(
@@ -161,9 +269,12 @@ class _StateBadge extends StatelessWidget {
 }
 
 class _Subtitle extends StatelessWidget {
-  const _Subtitle({required this.item});
+  const _Subtitle({required this.item, this.isStreaming = false});
 
   final QueueItem item;
+
+  /// Playing from the network while the file is still coming.
+  final bool isStreaming;
 
   @override
   Widget build(BuildContext context) {
@@ -182,21 +293,44 @@ class _Subtitle extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: style?.copyWith(color: scheme.error),
         );
+      case ItemState.retrying:
+        // Says both that it failed and that nobody needs to act. The
+        // count matters: "1 of 3" is a process, an unqualified
+        // "Retrying…" could be a loop.
+        return Text(
+          'Retrying… (${item.retries} of ${RetryPolicy.maxRetries})',
+          style: style?.copyWith(color: scheme.tertiary),
+        );
       case ItemState.downloading:
         return Text(
-          item.progress > 0
-              ? 'Downloading ${(item.progress * 100).toStringAsFixed(0)}%'
-              : 'Starting…',
+          _downloadingDetail(item, isStreaming),
           style: style?.copyWith(color: scheme.primary),
         );
       case ItemState.queued:
-        return Text('Queued', style: style?.copyWith(color: scheme.outline));
+        return Text(
+          // A queued row that can be streamed is not really waiting —
+          // it is playable now, and saying so is what makes the feature
+          // discoverable at all.
+          item.canPreview ? 'Queued · tap to start now' : 'Queued',
+          style: style?.copyWith(
+            color: item.canPreview ? scheme.tertiary : scheme.outline,
+          ),
+        );
       case ItemState.ready:
         return Text(
           _readyDetail(item),
           style: style?.copyWith(color: scheme.onSurfaceVariant),
         );
     }
+  }
+
+  /// Streaming earns a word of its own: it explains why something is
+  /// playing that the row says is still downloading.
+  static String _downloadingDetail(QueueItem item, bool isStreaming) {
+    final progress = item.progress > 0
+        ? 'Downloading ${(item.progress * 100).toStringAsFixed(0)}%'
+        : 'Starting…';
+    return isStreaming ? 'Streaming · $progress' : progress;
   }
 
   static String _readyDetail(QueueItem item) {
@@ -228,17 +362,19 @@ class _Subtitle extends StatelessWidget {
   }
 }
 
-enum _MenuAction { play, mode, details, remove }
+enum _MenuAction { play, mode, copyLink, details, remove }
 
 class _Menu extends StatelessWidget {
   const _Menu({
     required this.item,
+    required this.canStream,
     required this.onRemove,
     required this.onPlay,
     required this.onSelectMode,
   });
 
   final QueueItem item;
+  final bool canStream;
   final void Function(PlaybackMode) onSelectMode;
   final VoidCallback onRemove;
   final VoidCallback onPlay;
@@ -256,6 +392,8 @@ class _Menu extends StatelessWidget {
             onSelectMode(item.mode == PlaybackMode.video
                 ? PlaybackMode.audio
                 : PlaybackMode.video);
+          case _MenuAction.copyLink:
+            unawaited(_copyLink(context, item));
           case _MenuAction.details:
             _showError(context, item);
           case _MenuAction.remove:
@@ -263,14 +401,18 @@ class _Menu extends StatelessWidget {
         }
       },
       itemBuilder: (context) => [
-        if (item.isPlayable)
-          const PopupMenuItem(
+        if (item.canStartNow || canStream)
+          PopupMenuItem(
             value: _MenuAction.play,
             child: ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              leading: Icon(LucideIcons.play, size: 16),
-              title: Text('Play'),
+              leading: const Icon(LucideIcons.play, size: 16),
+              title: const Text('Play'),
+              // The distinction is worth drawing here, where there is
+              // room for it: one plays the file, the other starts a
+              // stream while the file is still on its way.
+              subtitle: item.isPlayable ? null : const Text('Streams now'),
             ),
           ),
         // The transport's own button only reaches whatever is playing;
@@ -299,6 +441,19 @@ class _Menu extends StatelessWidget {
                 : null,
           ),
         ),
+        // [QueueItem.shareUrl], which is a link to *this video* rather
+        // than to whatever was pasted in — the tracking cruft a share
+        // carries is stripped on the way in, and a link that named a
+        // playlist is resolved to the one video actually fetched.
+        const PopupMenuItem(
+          value: _MenuAction.copyLink,
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(LucideIcons.link, size: 16),
+            title: Text('Copy link'),
+          ),
+        ),
         // Retry lives on the row itself; the menu keeps the full error,
         // which the one line under the title can only hint at.
         if (item.state == ItemState.failed)
@@ -323,6 +478,19 @@ class _Menu extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Puts the item's link on the clipboard.
+///
+/// Worth confirming: a copy leaves nothing on screen to show it worked,
+/// and the difference between "copied" and "the tap missed" is otherwise
+/// invisible until the user pastes somewhere and finds out.
+Future<void> _copyLink(BuildContext context, QueueItem item) async {
+  final messenger = ScaffoldMessenger.of(context);
+  await Clipboard.setData(ClipboardData(text: item.shareUrl));
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(const SnackBar(content: Text('Link copied')));
 }
 
 /// The whole failure text, which the row can only ever show one line of.

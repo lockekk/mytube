@@ -115,7 +115,30 @@ class YoutubeUrl {
   /// recognisable YouTube link, otherwise [url] trimmed and unchanged.
   static String canonicalize(String url) {
     final id = videoIdOf(url);
-    return id == null ? url.trim() : 'https://www.youtube.com/watch?v=$id';
+    return id == null ? url.trim() : watchUrl(id);
+  }
+
+  /// The canonical watch URL for a known-good video [id].
+  static String watchUrl(String id) => 'https://www.youtube.com/watch?v=$id';
+
+  /// The watch URL for [id] when it has the shape of a YouTube video id,
+  /// else null.
+  ///
+  /// The shape check is the whole point: yt-dlp reports an `%(id)s` for
+  /// every site it supports, and a numeric Vimeo id dropped into a
+  /// YouTube watch URL would be a link to nothing.
+  static String? watchUrlIfVideoId(String? id) =>
+      id != null && _idShape.hasMatch(id) ? watchUrl(id) : null;
+
+  /// True when [url] is on a YouTube host, whatever it points at —
+  /// a video, a playlist, a channel tab.
+  static bool isYoutube(String url) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null) return false;
+    final host = _hostOf(uri);
+    return host == 'youtube.com' ||
+        host == 'music.youtube.com' ||
+        host == 'youtu.be';
   }
 
   static String _hostOf(Uri uri) =>

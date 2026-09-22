@@ -12,6 +12,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
@@ -75,6 +76,17 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
      */
     private val executor = Executors.newSingleThreadExecutor()
 
+    /**
+     * Probes run here instead, because the whole point of a probe is to
+     * get ahead of the download. Resolving a stream URL on [executor]
+     * would put it behind the very download it is trying to beat, and a
+     * "play now" that waits out a ten-minute fetch is not one.
+     *
+     * Two threads, not one: a probe and a cancel-and-requeue can overlap
+     * when the user is quick, and neither is long-running.
+     */
+    private val probeExecutor = Executors.newFixedThreadPool(2)
+
     private var events: EventChannel.EventSink? = null
 
     @Volatile
@@ -105,6 +117,7 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
         executor.shutdown()
+        probeExecutor.shutdown()
     }
 
     @Synchronized
@@ -141,7 +154,16 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
      * default handler and terminates the app.
      */
     private fun submit(body: () -> Unit) {
-        executor.execute {
+        runOn(executor, body)
+    }
+
+    /** As [submit], but on the pool that must not wait for a download. */
+    private fun submitProbe(body: () -> Unit) {
+        runOn(probeExecutor, body)
+    }
+
+    private fun runOn(on: ExecutorService, body: () -> Unit) {
+        on.execute {
             try {
                 body()
             } catch (e: Throwable) {
@@ -179,6 +201,23 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
                 // same thing; fall back to the old spec if it is absent.
                 val sort = map["sort"] as? String
                 submit { runDownload(id, url, directory, audioOnly, sort, result) }
+            }
+
+            "streamUrl" -> {
+                val url = map["url"] as? String
+                val format = map["format"] as? String
+                val urlTemplate = map["urlTemplate"] as? String
+                val headerTemplate = map["headerTemplate"] as? String
+                val titleTemplate = map["titleTemplate"] as? String
+                if (url == null || format == null || urlTemplate == null ||
+                    headerTemplate == null || titleTemplate == null
+                ) {
+                    result.error("bad_args", "url, format and all three templates are required", null)
+                    return
+                }
+                submitProbe {
+                    runStreamUrl(url, format, urlTemplate, headerTemplate, titleTemplate, result)
+                }
             }
 
             "expand" -> {
@@ -230,6 +269,52 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
         } catch (e: Throwable) {
             Log.e(TAG, "update failed", e)
             main.post { result.error("update_failed", e.message ?: e.toString(), null) }
+        }
+    }
+
+    /**
+     * Resolves a URL the player can open right now, fetching no media.
+     *
+     * `--print` implies `--simulate`, so this is a metadata round trip of
+     * about a second against a download measured in minutes. Dart owns
+     * the format selector and both print templates, and parses the
+     * output, for the same reason it owns them for a playlist: the two
+     * platforms must not drift on what a preview is.
+     */
+    private fun runStreamUrl(
+        url: String,
+        format: String,
+        urlTemplate: String,
+        headerTemplate: String,
+        titleTemplate: String,
+        result: MethodChannel.Result,
+    ) {
+        if (!ensureInitialized()) {
+            main.post { result.error("unavailable", initError ?: "yt-dlp is not available", null) }
+            return
+        }
+        try {
+            val request = YoutubeDLRequest(url)
+            request.addOption("--no-playlist")
+            request.addOption("--no-warnings")
+            request.addOption("-f", format)
+            request.addOption("--print", urlTemplate)
+            request.addOption("--print", headerTemplate)
+            request.addOption("--print", titleTemplate)
+
+            val response = YoutubeDL.getInstance().execute(request)
+            main.post { result.success(response.out) }
+        } catch (e: Throwable) {
+            val detail = e.message ?: e.toString()
+            val code = if (UPGRADE_HINTS.any { detail.lowercase().contains(it) }) {
+                "upgrade_suggested"
+            } else {
+                "failed"
+            }
+            // Not logged as an error: failing to preview is routine and
+            // costs the user nothing but the wait they would have had.
+            Log.i(TAG, "streamUrl failed for $url: $detail")
+            main.post { result.error(code, detail.takeLast(1000), null) }
         }
     }
 
@@ -319,6 +404,7 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
                         "videoId" to parsed.videoId,
                         "durationSeconds" to parsed.durationSeconds,
                         "fileSizeBytes" to file.length(),
+                        "webpageUrl" to parsed.webpageUrl,
                     )
                 )
             }
@@ -354,7 +440,14 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
         request.addOption("--no-warnings")
         request.addOption("--no-mtime")
         request.addOption("--print", "after_move:filepath")
-        request.addOption("--print", "before_dl:$META_PREFIX%(id)s\t%(title)s\t%(duration)s")
+        // Title last, and everything before it positional: a tab is the
+        // separator and a title is the one field that can contain one, so
+        // anything after it would be shifted by a title that did. Must
+        // match YtdlpProcessBackend's template exactly.
+        request.addOption(
+            "--print",
+            "before_dl:$META_PREFIX%(id)s\t%(duration)s\t%(webpage_url)s\t%(title)s",
+        )
         // `--print` implies --simulate and --quiet; both have to be undone
         // or nothing is downloaded and nothing is printed.
         request.addOption("--no-simulate")
@@ -376,6 +469,7 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
         val title: String?,
         val videoId: String?,
         val durationSeconds: Int?,
+        val webpageUrl: String?,
     )
 
     /**
@@ -411,11 +505,15 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
         fun field(i: Int): String? =
             fields.getOrNull(i)?.trim()?.takeIf { it.isNotEmpty() && it != "NA" }
 
+        // The title is whatever remains after the third tab, however many
+        // tabs it holds.
+        val title = fields.drop(3).joinToString("\t").trim()
         return Parsed(
             filePath = printed ?: merger ?: destination,
             videoId = field(0),
-            title = field(1),
-            durationSeconds = field(2)?.toDoubleOrNull()?.toInt(),
+            durationSeconds = field(1)?.toDoubleOrNull()?.toInt(),
+            webpageUrl = field(2),
+            title = title.takeIf { it.isNotEmpty() && it != "NA" },
         )
     }
 

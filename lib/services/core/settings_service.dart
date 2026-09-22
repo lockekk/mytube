@@ -3,6 +3,43 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/queue_item.dart';
 import '../ytdlp/ytdlp_backend.dart';
+import 'network_policy.dart';
+
+/// The single question the settings screen asks about downloads.
+///
+/// Underneath there are two preferences — a picture quality and a
+/// playback mode — but that split is an implementation detail. To
+/// someone choosing, "audio only" is simply the smallest option on the
+/// same list, and offering it as a separate unlabelled control meant it
+/// went unfound.
+enum DownloadChoice {
+  best(label: 'Best', quality: DownloadQuality.best),
+  p720(label: '720p', quality: DownloadQuality.small),
+  p360(label: '360p', quality: DownloadQuality.smallest),
+
+  /// No picture at all, so no quality to pick for one.
+  audioOnly(label: 'Audio only', quality: null);
+
+  const DownloadChoice({required this.label, required this.quality});
+
+  /// Short name for a segmented button.
+  final String label;
+
+  /// The picture quality this implies, or null when there is no picture.
+  final DownloadQuality? quality;
+
+  /// True when this choice means sound alone.
+  bool get isAudioOnly => quality == null;
+
+  /// Folds the two stored preferences back into the one choice shown.
+  static DownloadChoice from(DownloadQuality quality, PlaybackMode mode) =>
+      mode == PlaybackMode.audio
+          ? DownloadChoice.audioOnly
+          : values.firstWhere(
+              (c) => c.quality == quality,
+              orElse: () => DownloadChoice.best,
+            );
+}
 
 /// User preferences, persisted as they change.
 class SettingsService extends ChangeNotifier {
@@ -26,6 +63,8 @@ class SettingsService extends ChangeNotifier {
   static const _kAutoUpdateYtdlp = 'autoUpdateYtdlp';
   static const _kThemeMode = 'themeMode';
   static const _kDarkOnSleepTimer = 'darkOnSleepTimer';
+  static const _kStreamWhileDownloading = 'streamWhileDownloading';
+  static const _kAutoPlayOnAdd = 'autoPlayOnAdd';
 
   SharedPreferences? _prefs;
 
@@ -42,6 +81,8 @@ class SettingsService extends ChangeNotifier {
   bool _autoUpdateYtdlp = true;
   ThemeMode _themeMode = ThemeMode.system;
   bool _darkOnSleepTimer = true;
+  StreamPolicy _streamWhileDownloading = StreamPolicy.wifiOnly;
+  bool _autoPlayOnAdd = true;
 
   /// Hold the screen awake while a video is playing.
   bool get keepScreenOnForVideo => _keepScreenOnForVideo;
@@ -122,6 +163,25 @@ class SettingsService extends ChangeNotifier {
   /// Settings puts it back whenever they like.
   bool get darkOnSleepTimer => _darkOnSleepTimer;
 
+  /// When an item may start playing before its download has landed.
+  ///
+  /// Wi-Fi only by default. Streaming and downloading run at once, so
+  /// the bytes are paid for twice — a fine trade on Wi-Fi, and not one
+  /// to make on somebody's behalf on a metered plan.
+  StreamPolicy get streamWhileDownloading => _streamWhileDownloading;
+
+  /// Start a newly added link on its own when nothing else is playing.
+  ///
+  /// On by default, and deliberately conditional: interrupting what is
+  /// already playing to start whatever just arrived would be the wrong
+  /// reading of a share every time. With the player idle there is
+  /// nothing to interrupt, and "I just shared this" means "I want to
+  /// watch this".
+  ///
+  /// Distinct from [autoPlayNext], which is about reaching the end of
+  /// one item rather than about a new one arriving.
+  bool get autoPlayOnAdd => _autoPlayOnAdd;
+
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     _prefs = prefs;
@@ -141,6 +201,9 @@ class SettingsService extends ChangeNotifier {
     _autoPlayNext = prefs.getBool(_kAutoPlayNext) ?? true;
     _autoUpdateYtdlp = prefs.getBool(_kAutoUpdateYtdlp) ?? true;
     _darkOnSleepTimer = prefs.getBool(_kDarkOnSleepTimer) ?? true;
+    _streamWhileDownloading =
+        StreamPolicy.fromName(prefs.getString(_kStreamWhileDownloading));
+    _autoPlayOnAdd = prefs.getBool(_kAutoPlayOnAdd) ?? true;
     _themeMode = ThemeMode.values.firstWhere(
       (m) => m.name == prefs.getString(_kThemeMode),
       orElse: () => ThemeMode.system,
@@ -181,6 +244,24 @@ class SettingsService extends ChangeNotifier {
     _sleepTimerPresets = List.of(defaultSleepPresets);
     notifyListeners();
     await _writePresets();
+  }
+
+  /// What the download list is set to, as one value.
+  DownloadChoice get downloadChoice =>
+      DownloadChoice.from(_downloadQuality, _defaultMode);
+
+  /// Applies to links added from here on. Anything already queued keeps
+  /// the mode it was added with, and anything already on disk keeps the
+  /// quality it was fetched at.
+  ///
+  /// Picking a picture quality also turns audio-only back off, which is
+  /// the whole point of their being one list: the two cannot disagree.
+  Future<void> setDownloadChoice(DownloadChoice choice) async {
+    await setDefaultMode(
+      choice.isAudioOnly ? PlaybackMode.audio : PlaybackMode.video,
+    );
+    final quality = choice.quality;
+    if (quality != null) await setDownloadQuality(quality);
   }
 
   /// Applies to downloads that have not started yet. Anything already
@@ -295,6 +376,22 @@ class SettingsService extends ChangeNotifier {
     _autoPlayNext = value;
     notifyListeners();
     await _prefs?.setBool(_kAutoPlayNext, value);
+  }
+
+  /// Applies from the next item started. Anything already streaming is
+  /// left alone: stopping playback the user is in the middle of would be
+  /// a strange way to honour a preference about how it started.
+  Future<void> setStreamWhileDownloading(StreamPolicy value) async {
+    if (_streamWhileDownloading == value) return;
+    _streamWhileDownloading = value;
+    notifyListeners();
+    await _prefs?.setString(_kStreamWhileDownloading, value.name);
+  }
+
+  Future<void> setAutoPlayOnAdd(bool value) async {
+    _autoPlayOnAdd = value;
+    notifyListeners();
+    await _prefs?.setBool(_kAutoPlayOnAdd, value);
   }
 
   Future<void> setAutoUpdateYtdlp(bool value) async {

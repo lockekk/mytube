@@ -77,6 +77,31 @@ class PlayerService extends ChangeNotifier {
   /// the user hides video for a ready item without re-fetching it.
   bool _videoVisible = true;
 
+  /// What the player currently holds for [_current].
+  ///
+  /// Three states rather than a streaming/not bool, because there is a
+  /// third case that matters: a stream was opened and came to nothing.
+  /// Telling that apart from "already on the file" is what lets the
+  /// download be adopted anyway instead of the item sitting dead.
+  _Source _source = _Source.none;
+
+  /// True when the item playing came from the network because its
+  /// download had not finished. Shown in the UI as a quiet marker, not
+  /// as a warning: it is the feature working, not a degraded state.
+  bool get isStreaming => _source == _Source.stream;
+
+  /// How long a stream gets to produce its first frame before it is
+  /// written off.
+  ///
+  /// The whole promise of this feature is *sooner*. A stream that opens
+  /// and then hangs — a signed URL the site refuses, a dead CDN edge —
+  /// breaks that promise in the worst way, because the file would have
+  /// played and the user is left watching nothing instead. So it gets a
+  /// generous few seconds and then the app stops waiting on it.
+  static const _streamGrace = Duration(seconds: 8);
+
+  Timer? _streamWatchdog;
+
   /// User preference: hold the screen awake while a video plays.
   bool keepScreenOnForVideo = true;
 
@@ -105,6 +130,19 @@ class PlayerService extends ChangeNotifier {
   Stream<void> get stateChanges => _stateChanges.stream;
 
   QueueItem? get current => _current;
+
+  /// How far through the current item playback is, 0..1, or null before
+  /// a duration is known.
+  ///
+  /// For the thin line on the queue row: with the transport controls
+  /// hidden it is the only thing on screen saying how far in the user
+  /// is, so it has to be readable at a glance rather than exact.
+  double? get progress {
+    if (_duration <= Duration.zero) return null;
+    final value = _position.inMilliseconds / _duration.inMilliseconds;
+    return value.clamp(0.0, 1.0);
+  }
+
   bool get playing => _playing;
   bool get buffering => _buffering;
   Duration get position => _position;
@@ -152,6 +190,8 @@ class PlayerService extends ChangeNotifier {
     }));
     _subs.add(player.stream.position.listen((value) {
       _position = value;
+      // The stream is working; it no longer needs watching.
+      if (value > Duration.zero) _cancelStreamWatchdog();
       final item = _current;
       if (item != null && !_opening) {
         _queue.rememberPosition(item.id, value.inSeconds);
@@ -187,6 +227,21 @@ class PlayerService extends ChangeNotifier {
     }));
     _subs.add(player.stream.error.listen((message) {
       DebugLogger.log(_tag, 'player error: $message');
+      if (_source != _Source.stream) return;
+      // A stream that will not play is worse than none: the row would go
+      // on offering it, and every tap would fail the same way. Dropping
+      // it puts the item back to plain "waiting for its download", which
+      // is the truth.
+      final item = _current;
+      if (item != null) {
+        item.preview = null;
+        DebugLogger.log(_tag, 'dropped the stream for ${item.title}');
+      }
+      // Not [_Source.file]: nothing was opened from disk. This is the
+      // state that lets [adoptDownloadedFile] rescue the item when its
+      // download lands.
+      _source = _Source.none;
+      _cancelStreamWatchdog();
     }));
   }
 
@@ -247,11 +302,21 @@ class PlayerService extends ChangeNotifier {
     bool resume = true,
     bool autoPlay = true,
   }) async {
+    // The file wins whenever there is one: it is the better copy, it
+    // cannot expire, and it costs nothing to read.
     final path = item.filePath;
-    if (path == null || !await File(path).exists()) {
-      DebugLogger.log(_tag, 'refusing to play ${item.title}: no file');
+    final localPath =
+        path != null && await File(path).exists() ? path : null;
+    final preview = localPath == null ? item.preview : null;
+
+    if (localPath == null && !(preview?.isFresh ?? false)) {
+      DebugLogger.log(_tag, 'refusing to play ${item.title}: nothing to open');
       return;
     }
+    _cancelStreamWatchdog();
+    _source = localPath == null ? _Source.stream : _Source.file;
+    DebugLogger.log(
+        _tag, 'opening ${item.title} from ${_source.name}');
     _current = item;
     _videoVisible = item.mode == PlaybackMode.video;
     _position = Duration.zero;
@@ -277,8 +342,32 @@ class PlayerService extends ChangeNotifier {
       // yet -- so playback began at zero while the scrubber, set by hand
       // below, claimed otherwise. Media.start is mpv's own --start, which
       // it applies as it loads and cannot race.
-      await player.open(Media(path, start: resumeAt), play: false);
+      await player.open(
+        localPath != null
+            ? Media(localPath, start: resumeAt)
+            // The headers are not optional. A signed media URL is issued
+            // to the client that asked for it, and mpv fetching one under
+            // its own User-Agent is a reliable way to earn a 403.
+            : Media(
+                preview!.url,
+                start: resumeAt,
+                httpHeaders: preview.headers,
+              ),
+        play: false,
+      );
+      // Before the audio track, and that order is not cosmetic. A
+      // media_kit player opens with `vid=no`, so a video-only stream has
+      // no enabled track at all until this runs. Attaching the external
+      // audio first left mpv with a picture it had been told to ignore
+      // and a sound it had just been handed: it reported `playing`, knew
+      // the duration, and sat at position zero for ever. Enabling the
+      // video afterwards did not recover it.
       await _applyVideoTrack();
+      // A streamed picture arrives with no sound of its own — YouTube
+      // has no format carrying both — so the second URL is attached as
+      // an extra track once the first is open.
+      final audioUrl = preview?.audioUrl;
+      if (audioUrl != null) await _addAudioTrack(audioUrl);
       if (resumeAt != null) {
         // open() reports zero until it has decoded, and a restored item
         // never plays, so nothing else would correct the scrubber.
@@ -290,6 +379,111 @@ class PlayerService extends ChangeNotifier {
       _opening = false;
     }
     if (autoPlay) await play();
+    // Only a stream is put on notice. A file that will not open fails
+    // loudly and immediately; a stream can hang indefinitely.
+    if (_source == _Source.stream && autoPlay) _armStreamWatchdog(item);
+    _publish();
+  }
+
+  /// Gives the stream [_streamGrace] to actually produce something, and
+  /// writes it off if it does not.
+  ///
+  /// Writing it off is the point. The item stays loaded and [_source]
+  /// becomes [_Source.none], which is what tells [adoptDownloadedFile]
+  /// to take over the moment the download lands — so a stream that
+  /// silently fails costs the user nothing beyond the wait they would
+  /// have had without this feature at all.
+  /// Attaches [url] to the open media as its sound.
+  ///
+  /// mpv's `audio-add` command rather than its `audio-files` property:
+  /// the property is a list whose separator is a colon, and a signed
+  /// media URL is full of them. A command argument needs no escaping.
+  ///
+  /// Failure is logged and swallowed. The picture is already playing by
+  /// now, and taking it away again to report silence would be worse
+  /// than the silence.
+  Future<void> _addAudioTrack(String url) async {
+    final native = player.platform;
+    if (native is! NativePlayer) return;
+    try {
+      await native.command(['audio-add', url, 'select']);
+    } catch (e) {
+      DebugLogger.log(_tag, 'could not attach the stream audio: $e');
+    }
+  }
+
+  void _armStreamWatchdog(QueueItem item) {
+    _cancelStreamWatchdog();
+    _streamWatchdog = Timer(_streamGrace, () {
+      _streamWatchdog = null;
+      if (_source != _Source.stream || _current?.id != item.id) return;
+      // Position moving is the only honest proof a stream is working.
+      // `playing` goes true the moment mpv is asked, buffering and all.
+      if (_position > Duration.zero) return;
+
+      DebugLogger.log(_tag,
+          'stream gave nothing in ${_streamGrace.inSeconds}s; waiting for the file');
+      item.preview = null;
+      _source = _Source.none;
+      // Stop it hammering a URL that is not going to work. The item
+      // stays loaded, so the download can still be adopted into it.
+      unawaited(player.stop().catchError(
+          (Object e) => DebugLogger.log(_tag, 'could not stop the stream: $e')));
+      _publish();
+    });
+  }
+
+  void _cancelStreamWatchdog() {
+    _streamWatchdog?.cancel();
+    _streamWatchdog = null;
+  }
+
+  /// Swaps a stream this player is part-way through for the file that
+  /// has just finished downloading.
+  ///
+  /// Called by the queue the moment an item turns ready. Three things
+  /// make it worth the half-second gap it costs: the file is the full
+  /// quality the stream never was, the signed URL behind the stream
+  /// expires, and going on streaming would keep paying for bytes
+  /// already on disk.
+  ///
+  /// Playing carries across, and so does the position — which is the
+  /// whole point. A paused preview stays paused.
+  Future<void> adoptDownloadedFile(QueueItem item) async {
+    // Deliberately not "only while streaming": a stream that opened and
+    // came to nothing leaves the item loaded and silent, and that is
+    // exactly the case that most needs the file.
+    if (_current?.id != item.id || _source == _Source.file) return;
+    final path = item.filePath;
+    if (path == null || !await File(path).exists()) return;
+
+    _cancelStreamWatchdog();
+    final at = _position;
+    // A stream that never played still wants the file started: the user
+    // asked for this item and has been staring at nothing since.
+    final wasPlaying = _playing || _source == _Source.none;
+    DebugLogger.log(_tag, 'swapping to the file at ${at.inSeconds}s');
+
+    _opening = true;
+    try {
+      await player.open(Media(path, start: at), play: false);
+      // The item only learns it is audio-only when the download lands,
+      // so the track state that was right for the stream can be wrong
+      // for the file. Re-applied against the item as it is now.
+      _videoVisible = item.mode == PlaybackMode.video;
+      await _applyVideoTrack();
+      _position = at;
+      _source = _Source.file;
+    } catch (e) {
+      // The stream is still open and still playing, so the honest thing
+      // is to leave it alone and try again next time the item is opened.
+      DebugLogger.log(_tag, 'could not swap to the file: $e');
+      return;
+    } finally {
+      _opening = false;
+    }
+
+    if (wasPlaying) await play();
     _publish();
   }
 
@@ -460,6 +654,8 @@ class PlayerService extends ChangeNotifier {
     await stop();
     await player.stop();
     _current = null;
+    _source = _Source.none;
+    _cancelStreamWatchdog();
     _videoVisible = true;
     _position = Duration.zero;
     _duration = Duration.zero;
@@ -486,8 +682,12 @@ class PlayerService extends ChangeNotifier {
   bool get hasNext => _neighbour(1) != null;
   bool get hasPrevious => _neighbour(-1) != null || _position > const Duration(seconds: 3);
 
-  /// The nearest playable item [step] positions away in queue order.
-  /// Items still downloading are skipped rather than stalling the run.
+  /// The nearest startable item [step] positions away in queue order.
+  ///
+  /// An item with a stream resolved counts: waiting for its download to
+  /// finish when it could be playing now is exactly what this feature
+  /// exists to stop. One with neither a file nor a stream is skipped
+  /// rather than stalling the run.
   QueueItem? _neighbour(int step) {
     final item = _current;
     if (item == null) return null;
@@ -495,7 +695,7 @@ class PlayerService extends ChangeNotifier {
     final index = items.indexWhere((i) => i.id == item.id);
     if (index < 0) return null;
     for (var i = index + step; i >= 0 && i < items.length; i += step) {
-      if (items[i].isPlayable) return items[i];
+      if (items[i].canStartNow) return items[i];
     }
     return null;
   }
@@ -585,6 +785,8 @@ class PlayerService extends ChangeNotifier {
   Future<void> forget(String id) async {
     if (_current?.id != id) return;
     _current = null;
+    _source = _Source.none;
+    _cancelStreamWatchdog();
     onCurrentChanged?.call(null);
     await player.stop();
     await _focus.release();
@@ -597,6 +799,7 @@ class PlayerService extends ChangeNotifier {
     for (final sub in _subs) {
       unawaited(sub.cancel());
     }
+    _cancelStreamWatchdog();
     _publishTimer?.cancel();
     unawaited(_stateChanges.close());
     unawaited(_focus.release());
@@ -604,6 +807,20 @@ class PlayerService extends ChangeNotifier {
     unawaited(player.dispose());
     super.dispose();
   }
+}
+
+/// What the player has open for the current item.
+enum _Source {
+  /// Nothing, or a stream that came to nothing. Both mean the same thing
+  /// to the code that cares: there is no media playing, and the file is
+  /// welcome the moment it exists.
+  none,
+
+  /// The downloaded file.
+  file,
+
+  /// A network stream, because the file was not there yet.
+  stream,
 }
 
 /// How much of the queue is left to play, and whether that figure is

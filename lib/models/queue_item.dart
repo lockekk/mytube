@@ -1,5 +1,7 @@
 import 'dart:math';
 
+import '../services/ytdlp/youtube_url.dart';
+
 /// How an item is fetched and presented.
 ///
 /// The mode is chosen before the download runs, because it decides which
@@ -8,7 +10,50 @@ import 'dart:math';
 /// is toggled after the fact — see [QueueItem.needsRefetchFor].
 enum PlaybackMode { video, audio }
 
-enum ItemState { queued, downloading, ready, failed }
+/// A resolved stream for an item whose download has not finished.
+///
+/// Held on the item rather than in the player so the queue row can
+/// offer "play" the moment it resolves, before anything is playing.
+class StreamPreview {
+  final String url;
+
+  /// The sound for [url] when the picture came without any. See
+  /// [StreamSource.audioUrl].
+  final String? audioUrl;
+
+  final Map<String, String> headers;
+
+  /// When it was resolved. Signed media URLs expire in hours, so one
+  /// left over from the morning is refreshed rather than trusted.
+  final DateTime at;
+
+  StreamPreview({
+    required this.url,
+    required this.headers,
+    this.audioUrl,
+    DateTime? at,
+  }) : at = at ?? DateTime.now();
+
+  /// Generous against the usual six-hour signature, and short enough
+  /// that nothing stale is ever handed to the player.
+  static const _life = Duration(hours: 2);
+
+  bool get isFresh => DateTime.now().difference(at) < _life;
+}
+
+enum ItemState {
+  queued,
+  downloading,
+  ready,
+  failed,
+
+  /// Failed, but the app is about to try again by itself.
+  ///
+  /// Never persisted — see [QueueItem.toJson]. A retry countdown is a
+  /// live thing, and a relaunch hours later should start the item
+  /// cleanly rather than resuming a wait nobody is watching.
+  retrying,
+}
 
 /// One entry in the download/playback queue. List position is the play
 /// order; [QueueStore] persists the list verbatim.
@@ -51,6 +96,27 @@ class QueueItem {
   /// Resume point in seconds, so a part-watched item reopens where it was.
   int positionSeconds;
 
+  /// yt-dlp's `%(webpage_url)s` for the video that was actually fetched,
+  /// once one has been. See [shareUrl].
+  String? webpageUrl;
+
+  /// A URL the player can open before [filePath] exists, and the headers
+  /// to fetch it with.
+  ///
+  /// Transient: these are signed, IP-bound and expire within hours, so
+  /// one stored on disk would be stale by the time anything read it.
+  /// Resolved fresh each session, and only for items worth previewing.
+  StreamPreview? preview;
+
+  /// Automatic retries spent on the current failure. Reset whenever the
+  /// user asks for a retry themselves, so their tap buys another full
+  /// round rather than landing on an exhausted counter.
+  ///
+  /// Transient for the same reason [preview] is: a fresh launch is a
+  /// fresh chance, and a count carried across one would silently deny
+  /// the first failure of the session its automatic attempts.
+  int retries;
+
   QueueItem({
     required this.id,
     required this.url,
@@ -67,6 +133,8 @@ class QueueItem {
     this.error,
     this.upgradeSuggested = false,
     this.positionSeconds = 0,
+    this.retries = 0,
+    this.webpageUrl,
   });
 
   factory QueueItem.fresh(String url) => QueueItem(
@@ -86,15 +154,58 @@ class QueueItem {
 
   bool get isPlayable => state == ItemState.ready && filePath != null;
 
+  /// True when the item can be played *now* even though its file has
+  /// not landed — the preview URL has been resolved and the download is
+  /// still in front of it.
+  ///
+  /// Deliberately independent of [state]: an item that is queued,
+  /// downloading, or even between automatic retries is still worth
+  /// watching if a stream for it resolved.
+  bool get canPreview => (preview?.isFresh ?? false) && !isPlayable;
+
+  /// Anything the user can start, by either route.
+  bool get canStartNow => isPlayable || canPreview;
+
+  /// A link that points at *this video*, for copying and sharing on.
+  ///
+  /// [url] is usually already that — a shared watch link is canonicalised
+  /// on the way in. It is not always: a link naming a playlist, a channel
+  /// tab, or a collection on some other site is queued as one item, and
+  /// `--no-playlist` then fetches a single video out of it. Copying the
+  /// collection would hand somebody the wrong thing.
+  ///
+  /// So, in order of authority:
+  ///  1. [webpageUrl] — yt-dlp's own answer for the file on disk, right
+  ///     for every site it supports.
+  ///  2. [url], when it already names a video.
+  ///  3. A watch URL rebuilt from [videoId], for a YouTube link that has
+  ///     not been downloaded yet.
+  ///  4. [url] unchanged, which is the best that can be said about a
+  ///     link to a site whose shape means nothing here.
+  String get shareUrl {
+    final fetched = webpageUrl;
+    if (fetched != null && fetched.startsWith('http')) return fetched;
+    if (YoutubeUrl.videoIdOf(url) != null) return url;
+    if (YoutubeUrl.isYoutube(url)) {
+      final rebuilt = YoutubeUrl.watchUrlIfVideoId(videoId);
+      if (rebuilt != null) return rebuilt;
+    }
+    return url;
+  }
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'url': url,
         'title': title,
         'videoId': videoId,
         'mode': mode.name,
-        // An interrupted download is not resumable across launches: the
-        // partial file is swept on startup, so persist it as queued.
-        'state': (state == ItemState.downloading ? ItemState.queued : state).name,
+        // Neither an interrupted download nor a pending retry survives a
+        // relaunch: the partial file is swept on startup and the retry
+        // timer dies with the isolate, so both persist as queued.
+        'state': (state == ItemState.downloading || state == ItemState.retrying
+                ? ItemState.queued
+                : state)
+            .name,
         'filePath': filePath,
         'audioOnlyFile': audioOnlyFile,
         'durationSeconds': durationSeconds,
@@ -103,6 +214,7 @@ class QueueItem {
         'upgradeSuggested': upgradeSuggested,
         'addedAt': addedAt.toIso8601String(),
         'positionSeconds': positionSeconds,
+        'webpageUrl': webpageUrl,
       };
 
   factory QueueItem.fromJson(Map<String, dynamic> json) => QueueItem(
@@ -127,6 +239,7 @@ class QueueItem {
         addedAt: DateTime.tryParse(json['addedAt'] as String? ?? '') ??
             DateTime.now(),
         positionSeconds: json['positionSeconds'] as int? ?? 0,
+        webpageUrl: json['webpageUrl'] as String?,
       );
 
   static final _rand = Random();

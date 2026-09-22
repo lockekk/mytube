@@ -61,6 +61,45 @@ enum DownloadQuality {
   }
 }
 
+/// A playable URL for a video whose file is not on disk yet.
+///
+/// yt-dlp can resolve one of these in a second or so without fetching
+/// any media, which is the whole trick behind starting playback before
+/// the download finishes.
+///
+/// [headers] matters: the site hands out URLs bound to the client that
+/// asked for them, and mpv fetching one with its own default User-Agent
+/// is a reliable way to earn a 403.
+class StreamSource {
+  final String url;
+
+  /// A second URL carrying the sound, when [url] is video with none of
+  /// its own. YouTube serves this app no format with both streams in
+  /// one file, so a preview that shows a picture is always two
+  /// requests; the player is told to pull them together.
+  final String? audioUrl;
+
+  final Map<String, String> headers;
+
+  const StreamSource({
+    required this.url,
+    this.audioUrl,
+    this.title,
+    this.headers = const {},
+  });
+
+  /// What the video is called, when the probe managed to read it.
+  ///
+  /// A queued link is titled with its own URL until the download
+  /// reports the real name, which is a long time to look at a URL when
+  /// the thing is already playing. The probe has the answer seconds
+  /// earlier and may as well pass it on.
+  final String? title;
+
+  /// True when this is a picture that needs [audioUrl] alongside it.
+  bool get isPair => audioUrl != null;
+}
+
 class YtdlpException implements Exception {
   final String message;
 
@@ -101,12 +140,21 @@ class YtdlpResult {
   final int? durationSeconds;
   final int? fileSizeBytes;
 
+  /// yt-dlp's `%(webpage_url)s`: the page this video actually lives on.
+  ///
+  /// Authoritative in a way the queued URL is not. A link can name a
+  /// playlist, a channel tab, or a site whose URL scheme this app knows
+  /// nothing about, and `--no-playlist` then downloads *one* video from
+  /// it — this says which one.
+  final String? webpageUrl;
+
   const YtdlpResult({
     required this.filePath,
     this.title,
     this.videoId,
     this.durationSeconds,
     this.fileSizeBytes,
+    this.webpageUrl,
   });
 }
 
@@ -175,6 +223,32 @@ abstract class YtdlpBackend {
   /// the user was told about beats a frozen app.
   static const maxPlaylistEntries = 200;
 
+  /// Format selector for [resolveStream].
+  ///
+  /// `b*[protocol^=http]` is a single file delivered over plain HTTP:
+  /// no DASH pair to mux and no HLS manifest to walk, which is what
+  /// makes it openable by the player as-is.
+  ///
+  /// With a JavaScript runtime present, YouTube serves this app nothing
+  /// progressive at all — every format is video-only or audio-only — so
+  /// there is usually no single file carrying both. A bare `b` fallback
+  /// cannot cover that (`b` means "best format with both streams in one
+  /// file"), which is why the preview used to fail outright with
+  /// "Requested format is not available" for every video.
+  ///
+  /// So video asks for a *pair* and lets the player pull the two
+  /// together, falling back to sound alone if even that is unavailable.
+  /// 720p h264 rather than the best on offer: this is a few seconds of
+  /// stopgap while the real file downloads, and 1080p AV1 costs more to
+  /// start and decode than it is worth here.
+  static String previewFormat(PlaybackMode mode) =>
+      mode == PlaybackMode.audio
+          ? 'ba[protocol^=http]/ba/b'
+          : 'b*[protocol^=http][vcodec!=none][acodec!=none]'
+              '/bv*[protocol^=http][height<=720][vcodec^=avc1]+ba[protocol^=http]'
+              '/bv*[protocol^=http][height<=720]+ba[protocol^=http]'
+              '/ba[protocol^=http]/ba';
+
   /// True once a usable yt-dlp is present. Desktop may need to install one
   /// first; Android ships it inside the APK, so it is available at launch.
   Future<bool> isAvailable();
@@ -190,6 +264,22 @@ abstract class YtdlpBackend {
     required DownloadQuality quality,
     void Function(YtdlpProgress)? onProgress,
   });
+
+  /// Resolves a URL that can be played *now*, without downloading.
+  ///
+  /// Asks the site for a format that needs no muxing: audio mode takes
+  /// the best audio stream, video mode takes the best *progressive*
+  /// format -- one file carrying both tracks. That caps the picture
+  /// well below what [start] will eventually fetch, and deliberately
+  /// so. This is the copy the user watches for the first minute while
+  /// the real one downloads behind it; a preview that plays is worth
+  /// more than a better one that is not ready.
+  ///
+  /// Costs a network round trip of about a second. Throws
+  /// [YtdlpException] when no such format can be resolved -- which
+  /// callers should treat as "wait for the download", not as an error
+  /// worth showing.
+  Future<StreamSource> resolveStream(String url, PlaybackMode mode);
 
   /// Lists the videos behind a playlist or channel URL, without
   /// downloading any of them.

@@ -5,10 +5,10 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../models/queue_item.dart';
 import '../../services/core/app_services.dart';
 import '../../services/core/debug_logger.dart';
-import '../../services/ytdlp/ytdlp_backend.dart';
+import '../../services/core/network_policy.dart';
+import '../../services/core/settings_service.dart';
 import '../../services/storage/storage_service.dart';
 import '../../services/ytdlp/ytdlp_status.dart';
 import '../player/sleep_timer_sheet.dart';
@@ -160,26 +160,29 @@ class _SettingsPageState extends State<SettingsPage> {
                 onCheck: _checkYtdlp,
               ),
             ),
-            const ListTile(title: Text('Download quality')),
+            const ListTile(title: Text('Download')),
             // Full width under the title rather than squeezed in as a
-            // trailing control: three choices do not fit beside a label,
+            // trailing control: four choices do not fit beside a label,
             // and the resolution names them better than any icon can.
+            // Audio-only belongs on this list and not in a control of
+            // its own — it is the smallest option, and split out it was
+            // simply never found.
             Padding(
               padding: const EdgeInsets.fromLTRB(
                   AppTheme.gutter, 0, AppTheme.gutter, 8),
-              child: SegmentedButton<DownloadQuality>(
+              child: SegmentedButton<DownloadChoice>(
                 showSelectedIcon: false,
                 style: _segmentedStyle,
                 segments: [
-                  for (final quality in DownloadQuality.values)
+                  for (final choice in DownloadChoice.values)
                     ButtonSegment(
-                      value: quality,
-                      label: Text(quality.label),
+                      value: choice,
+                      label: Text(choice.label),
                     ),
                 ],
-                selected: {settings.downloadQuality},
+                selected: {settings.downloadChoice},
                 onSelectionChanged: (s) =>
-                    settings.setDownloadQuality(s.first),
+                    settings.setDownloadChoice(s.first),
               ),
             ),
             _SettingSwitch(
@@ -189,6 +192,38 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
 
             const _SectionHeader('Playback'),
+            const ListTile(
+              title: Text('Stream while downloading'),
+              subtitle: Text(
+                'Start watching in a second or two instead of waiting for '
+                'the download to finish. Uses extra data while it runs — '
+                'the offline copy is still saved either way.',
+              ),
+              isThreeLine: true,
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                  AppTheme.gutter, 0, AppTheme.gutter, 8),
+              child: SegmentedButton<StreamPolicy>(
+                showSelectedIcon: false,
+                style: _segmentedStyle,
+                segments: [
+                  for (final policy in StreamPolicy.values)
+                    ButtonSegment(value: policy, label: Text(policy.label)),
+                ],
+                selected: {settings.streamWhileDownloading},
+                onSelectionChanged: (s) =>
+                    settings.setStreamWhileDownloading(s.first),
+              ),
+            ),
+            _SettingSwitch(
+              value: settings.autoPlayOnAdd,
+              onChanged: settings.setAutoPlayOnAdd,
+              title: 'Play shared links right away',
+              subtitle: 'With nothing playing, a link you add starts on its '
+                  'own. If something is already playing, it just downloads '
+                  'and waits its turn.',
+            ),
             _SettingSwitch(
               value: settings.keepScreenOnForVideo,
               onChanged: settings.setKeepScreenOnForVideo,
@@ -203,25 +238,6 @@ class _SettingsPageState extends State<SettingsPage> {
               value: settings.resumeLastPlayed,
               onChanged: settings.setResumeLastPlayed,
               title: 'Remember playback position',
-            ),
-            ListTile(
-              title: const Text('Default mode for shared links'),
-              trailing: SegmentedButton<PlaybackMode>(
-                showSelectedIcon: false,
-                style: _segmentedStyle,
-                segments: const [
-                  ButtonSegment(
-                    value: PlaybackMode.video,
-                    icon: Icon(LucideIcons.video, size: 16),
-                  ),
-                  ButtonSegment(
-                    value: PlaybackMode.audio,
-                    icon: Icon(LucideIcons.music, size: 16),
-                  ),
-                ],
-                selected: {settings.defaultMode},
-                onSelectionChanged: (s) => settings.setDefaultMode(s.first),
-              ),
             ),
 
             const _SectionHeader('Appearance'),
@@ -408,16 +424,23 @@ class _SettingSwitch extends StatelessWidget {
     required this.value,
     required this.onChanged,
     required this.title,
+    this.subtitle,
   });
 
   final bool value;
   final ValueChanged<bool> onChanged;
   final String title;
 
+  /// Optional line under the title, for a switch whose name cannot
+  /// carry the whole rule on its own.
+  final String? subtitle;
+
   @override
   Widget build(BuildContext context) {
     return ListTile(
       title: Text(title),
+      subtitle: subtitle == null ? null : Text(subtitle!),
+      isThreeLine: subtitle != null,
       // The whole row toggles, as SwitchListTile did.
       onTap: () => onChanged(!value),
       trailing: Transform.scale(
