@@ -44,20 +44,30 @@ enum DownloadQuality {
   /// never mean "refuse to download". Lives on the seam both backends
   /// share so the two platforms cannot drift into fetching different
   /// things.
+  ///
+  /// Every spec leads with `lang`, which is how the video's own
+  /// soundtrack is kept ahead of a dub of it. YouTube now ships AI
+  /// dubs as ordinary extra audio formats — a Chinese video carrying an
+  /// English one, say — and yt-dlp's default sort already puts the
+  /// original first. But fields named in `-S` outrank that entire
+  /// default, so `+size` on its own silently reversed it: a dub runs a
+  /// few hundred bytes a second smaller than the track it was made
+  /// from, so every tier below Best fetched the dub. Naming `lang` here
+  /// puts it back above the size and resolution fields that follow.
   String sortSpec(PlaybackMode mode) {
     if (mode == PlaybackMode.audio) {
       // Audio carries no picture to shrink, so the cap does nothing
       // here. Anything but Best prefers the smaller file, and the
       // smallest tier also prefers a lower bitrate.
       return switch (this) {
-        DownloadQuality.best => 'ext:m4a:mp4,acodec:m4a',
-        DownloadQuality.small => '+size,ext:m4a:mp4,acodec:m4a',
-        DownloadQuality.smallest => '+abr,+size,ext:m4a:mp4,acodec:m4a',
+        DownloadQuality.best => 'lang,ext:m4a:mp4,acodec:m4a',
+        DownloadQuality.small => 'lang,+size,ext:m4a:mp4,acodec:m4a',
+        DownloadQuality.smallest => 'lang,+abr,+size,ext:m4a:mp4,acodec:m4a',
       };
     }
     final cap = this.cap;
-    if (cap == null) return 'ext:mp4:m4a,acodec:m4a';
-    return 'res:$cap,+size,ext:mp4:m4a,acodec:m4a';
+    if (cap == null) return 'lang,ext:mp4:m4a,acodec:m4a';
+    return 'lang,res:$cap,+size,ext:mp4:m4a,acodec:m4a';
   }
 }
 

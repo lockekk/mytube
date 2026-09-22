@@ -449,10 +449,14 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
         request.addOption("-o", "$directory/%(title).200B [%(id)s].%(ext)s")
         if (audioOnly) {
             request.addOption("-f", "bestaudio/best")
-            request.addOption("-S", sort ?: "ext:m4a:mp4,acodec:m4a")
+            // `lang` leads the fallbacks for the same reason it leads
+            // the specs Dart sends: without it a `-S` field outranks
+            // yt-dlp's own language sort, and an AI dub wins over the
+            // soundtrack the video was published with.
+            request.addOption("-S", sort ?: "lang,ext:m4a:mp4,acodec:m4a")
         } else {
             request.addOption("-f", "bestvideo+bestaudio/best")
-            request.addOption("-S", sort ?: "ext:mp4:m4a,acodec:m4a")
+            request.addOption("-S", sort ?: "lang,ext:mp4:m4a,acodec:m4a")
             request.addOption("--merge-output-format", "mp4")
         }
         return request
