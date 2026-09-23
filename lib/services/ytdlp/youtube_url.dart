@@ -77,6 +77,9 @@ class YoutubeUrl {
   /// every share. It is decisive for YouTube, which is the traffic this
   /// app actually sees.
   ///
+  /// The one exception is a TikTok profile, whose shape is as plain as a
+  /// YouTube channel's and which would otherwise be queued as one item.
+  ///
   /// Every other site answers [LinkKind.unknown] rather than a guess: a
   /// Vimeo or SoundCloud link is as likely to be one track as a set, and
   /// only asking yt-dlp (`--flat-playlist`) could settle it. Callers
@@ -90,6 +93,7 @@ class YoutubeUrl {
     final uri = Uri.tryParse(url.trim());
     if (uri == null) return LinkKind.unknown;
     final host = _hostOf(uri);
+    if (host == 'tiktok.com') return _tiktokKindOf(uri);
     if (host != 'youtube.com' &&
         host != 'music.youtube.com' &&
         host != 'youtu.be') {
@@ -109,6 +113,18 @@ class YoutubeUrl {
       return LinkKind.channel;
     }
     return LinkKind.unknown;
+  }
+
+  /// `tiktok.com/@user` is the profile, many videos; `@user/video/<id>`
+  /// is one of them. Short share links (`vm.tiktok.com`, `tiktok.com/t/`)
+  /// always point at a single post, so they stay unknown and are queued
+  /// as they are.
+  static LinkKind _tiktokKindOf(Uri uri) {
+    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    if (segments.isEmpty || !segments.first.startsWith('@')) {
+      return LinkKind.unknown;
+    }
+    return segments.length == 1 ? LinkKind.channel : LinkKind.video;
   }
 
   /// A canonical `https://www.youtube.com/watch?v=<id>` when [url] is a

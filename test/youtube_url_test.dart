@@ -102,6 +102,35 @@ void main() {
       );
     });
 
+    test('a TikTok profile expands, a TikTok post does not', () {
+      // Queued as one item, a profile link would have yt-dlp fetch every
+      // post into a single row: --no-playlist does not narrow a profile.
+      expect(YoutubeUrl.kindOf('https://www.tiktok.com/@scout2015'),
+          LinkKind.channel);
+      expect(YoutubeUrl.kindOf('https://www.tiktok.com/@scout2015?lang=en'),
+          LinkKind.channel);
+      expect(YoutubeUrl.kindOf('https://m.tiktok.com/@scout2015/'),
+          LinkKind.channel);
+      expect(
+        YoutubeUrl.kindOf(
+            'https://www.tiktok.com/@scout2015/video/6718335390845095173'),
+        LinkKind.video,
+      );
+    });
+
+    test('a TikTok short share link is queued as it is', () {
+      // What the TikTok app's share button hands over. It always names
+      // one post, but only yt-dlp can say which.
+      const urls = [
+        'https://vm.tiktok.com/ZMabc123/',
+        'https://vt.tiktok.com/ZSabc123/',
+        'https://www.tiktok.com/t/ZTabc123/',
+      ];
+      for (final url in urls) {
+        expect(YoutubeUrl.kindOf(url), LinkKind.unknown, reason: url);
+      }
+    });
+
     test('declines to guess at sites whose shapes it does not know', () {
       // yt-dlp takes hundreds of sites and any of these may well be one
       // track. Only a probe could say, so the shape read stays silent.
@@ -124,6 +153,15 @@ void main() {
           'Watch "Me at the zoo" on YouTube https://youtu.be/jNQXAC9IVRw',
         ),
         'https://youtu.be/jNQXAC9IVRw',
+      );
+    });
+
+    test('pulls the link out of the caption TikTok shares with it', () {
+      expect(
+        YoutubeUrl.firstUrlIn(
+          "Check out scout2015's video! #TikTok https://vm.tiktok.com/ZMabc123/",
+        ),
+        'https://vm.tiktok.com/ZMabc123/',
       );
     });
 
