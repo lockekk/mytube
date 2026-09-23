@@ -1,5 +1,9 @@
 package com.mytube.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
 import android.util.Log
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -13,9 +17,46 @@ class MainActivity : AudioServiceActivity() {
 
     private companion object {
         const val TAG = "MyTubeMain"
+
+        /** Any value; the result is read back from the system, not from here. */
+        const val NOTIFICATION_REQUEST = 1001
     }
 
     private var ytdlp: YtdlpPlugin? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        askForNotifications()
+    }
+
+    /**
+     * Asks for POST_NOTIFICATIONS, which since Android 13 is a runtime
+     * permission an app has to request rather than merely declare.
+     *
+     * Without it the media notification is dropped on the floor: the
+     * foreground service still runs and audio still plays, but the
+     * notification carrying the transport controls is never shown, so
+     * once the app is off screen there is no way to pause it. The
+     * manifest entry alone is not enough, and the denial is silent --
+     * nothing fails, the controls are simply not there.
+     *
+     * Asked for on every launch until it is granted or the user has
+     * refused twice, at which point Android stops showing the dialog and
+     * this becomes a no-op.
+     */
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        Log.i(TAG, "asking for notification permission")
+        requestPermissions(
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            NOTIFICATION_REQUEST,
+        )
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:audio_service/audio_service.dart';
 
 import '../../models/queue_item.dart';
+import '../core/debug_logger.dart';
 import 'player_service.dart';
 
 /// Bridges [PlayerService] to the Android media session.
@@ -20,36 +21,73 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
     _publish();
   }
 
+  static const _tag = 'MediaSession';
+
   final PlayerService _player;
   late final StreamSubscription<void> _sub;
+
+  /// Says a command arrived from outside the app -- the notification, the
+  /// lock screen, a headset button. Every inbound callback logs through
+  /// here so a dead control can be told apart from a command that landed
+  /// and was then swallowed by the player.
+  void _arrived(String command) {
+    DebugLogger.log(_tag,
+        '$command from the session (playing=${_player.playing}, '
+        'item=${_player.current?.title})');
+  }
 
   /// Everything the notification actually shows, so a change to any of
   /// it is re-published and nothing else is.
   String? _lastDescription;
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() {
+    _arrived('play');
+    return _player.play();
+  }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() {
+    _arrived('pause');
+    return _player.pause();
+  }
 
   @override
-  Future<void> seek(Duration position) => _player.seek(position);
+  Future<void> click([MediaButton button = MediaButton.media]) {
+    _arrived('click(${button.name})');
+    return super.click(button);
+  }
+
+  @override
+  Future<void> seek(Duration position) {
+    _arrived('seek(${position.inSeconds}s)');
+    return _player.seek(position);
+  }
 
   @override
   Future<void> stop() async {
+    _arrived('stop');
     await _player.stop();
     await super.stop();
   }
 
   @override
-  Future<void> skipToNext() => _player.skipToNext();
+  Future<void> skipToNext() {
+    _arrived('skipToNext');
+    return _player.skipToNext();
+  }
 
   @override
-  Future<void> skipToPrevious() => _player.skipToPrevious();
+  Future<void> skipToPrevious() {
+    _arrived('skipToPrevious');
+    return _player.skipToPrevious();
+  }
 
   @override
-  Future<void> setSpeed(double speed) => _player.setRate(speed);
+  Future<void> setSpeed(double speed) {
+    _arrived('setSpeed($speed)');
+    return _player.setRate(speed);
+  }
 
   void _publish() {
     final item = _player.current;
