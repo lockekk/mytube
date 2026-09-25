@@ -30,6 +30,36 @@ finalize() {
   echo "Artifact finalized: $OUTPUT_DIR/$name ($(du -sh "$OUTPUT_DIR/$name" | awk '{print $1}'))"
 }
 
+# --verbose turns DebugLogger on in a build that is otherwise a normal
+# release one. Accepted on any task, before or after it, and ignored by
+# the tasks it means nothing to.
+#
+# It has to reach the two platforms by different routes. Linux and macOS
+# read MYTUBE_VERBOSE from the environment at run time, so exporting it
+# is enough. Android gives an app no environment to read, so there the
+# flag has to be compiled in -- which is the whole reason this option
+# exists: without it a release APK could not be traced on the very device
+# it was misbehaving on, which is most of them.
+DART_DEFINES=()
+VERBOSE_TAG=""
+ARGS=()
+for arg in "$@"; do
+  case "$arg" in
+    --verbose|-v) MYTUBE_VERBOSE=1 ;;
+    *)            ARGS+=("$arg") ;;
+  esac
+done
+set -- "${ARGS[@]}"
+
+if [[ "${MYTUBE_VERBOSE:-}" == "1" ]]; then
+  export MYTUBE_VERBOSE=1
+  DART_DEFINES=(--dart-define=MYTUBE_VERBOSE=true)
+  # Kept out of the release name: build/outputs is meant to be attached
+  # to a GitHub release as-is, so a chatty APK must never land there
+  # wearing the name of a quiet one.
+  VERBOSE_TAG="-verbose"
+fi
+
 # Menu order. Each entry is "task:description"; the number shown is just
 # the position here, so adding a task needs no other edit.
 TASKS=(
@@ -55,20 +85,24 @@ usage() {
     printf '  %2d) %-12s %s\n' "$i" "${entry%%:*}" "${entry#*:}"
     i=$((i + 1))
   done
+  echo
+  echo "Options:"
+  echo "  --verbose  log to logcat (Android) or the console (Linux, macOS);"
+  echo "             a verbose APK is named -verbose so it cannot be shipped"
 }
 
 case "${1:-menu}" in
   linux)   flutter run -d linux --release ;;
   macos)   flutter run -d macos --release ;;
-  android) flutter run --release --target-platform android-arm64 ;;
+  android) flutter run --release --target-platform android-arm64 "${DART_DEFINES[@]}" ;;
 
   apk)
     # arm64 only: the bundled Python, ffmpeg and libmpv runtimes are
     # per-ABI, so building all three would triple the APK for hardware
     # this app never runs on. (Set here, not in Gradle — the Flutter
     # Gradle plugin overwrites abiFilters from --target-platform.)
-    flutter build apk --release --target-platform android-arm64
-    finalize build/app/outputs/flutter-apk/app-release.apk android apk arm64
+    flutter build apk --release --target-platform android-arm64 "${DART_DEFINES[@]}"
+    finalize build/app/outputs/flutter-apk/app-release.apk "android${VERBOSE_TAG}" apk arm64
     ;;
 
   appimage)
@@ -129,7 +163,7 @@ EOF
     ;;
 
   install)
-    adb install -r "$OUTPUT_DIR/MyTube_${VERSION}_android_arm64.apk"
+    adb install -r "$OUTPUT_DIR/MyTube_${VERSION}_android${VERBOSE_TAG}_arm64.apk"
     ;;
 
   logs)    adb logcat -v time -s YtdlpPlugin:V flutter:V AndroidRuntime:E ;;
@@ -139,8 +173,12 @@ EOF
 
   menu)
     usage
-    read -r -p $'\nTask (number or name, blank to quit): ' choice
-    [[ -n "$choice" ]] || exit 0
+    read -r -p $'\nTask (number or name, blank to quit): ' reply
+    [[ -n "$reply" ]] || exit 0
+    # Split the answer, so "4 --verbose" works here and not only on the
+    # command line -- the menu is where a task is found in the first place.
+    read -r -a picked <<<"$reply"
+    choice="${picked[0]}"
     if [[ "$choice" =~ ^[0-9]+$ ]]; then
       # Guard the range explicitly: bash reads a negative index as
       # counting back from the end, so a stray 0 would run the last task.
@@ -151,7 +189,7 @@ EOF
       entry="${TASKS[$((choice - 1))]}"
       choice="${entry%%:*}"
     fi
-    exec "$0" "$choice"
+    exec "$0" "$choice" "${picked[@]:1}" ${VERBOSE_TAG:+--verbose}
     ;;
   *)
     echo "Unknown task: $1" >&2
