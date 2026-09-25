@@ -183,6 +183,20 @@ class DownloadManager extends ChangeNotifier {
   /// for the same item share one round trip instead of racing.
   final _previewWork = <String, Future<void>>{};
 
+  /// How many times each item has been restarted.
+  ///
+  /// A download and a preview probe both outlive the call that started
+  /// them, and [restart] exists precisely to disown work that is still
+  /// running. Cancelling the process covers the common case; this covers
+  /// the rest — a probe part-way through its own retries, a download
+  /// that finished in the instant between the cancel and the wipe. Each
+  /// of those compares the number it started with against this one, and
+  /// a result from a previous life is dropped rather than applied to a
+  /// row the user has already asked to start over.
+  final _epochs = <String, int>{};
+
+  int _epochOf(String id) => _epochs[id] ?? 0;
+
   /// Whether a stream preview may be resolved at all right now. Set by
   /// the owner from the user's setting and the connection in use; the
   /// queue itself has no business knowing about Wi-Fi.
@@ -402,6 +416,7 @@ class DownloadManager extends ChangeNotifier {
     final item = byId(id);
     if (item == null) return;
     _cancelRetry(id);
+    _epochs.remove(id);
     if (_currentItemId == id) await _cancelCurrent();
     await StorageService.instance.deleteFile(item.filePath);
     _items.removeWhere((i) => i.id == id);
@@ -503,6 +518,59 @@ class DownloadManager extends ChangeNotifier {
     unawaited(_pump());
   }
 
+  /// Throws away everything fetched for [id] and starts it again from
+  /// nothing.
+  ///
+  /// [retry] is the gentle version: it puts a failed row back in the
+  /// queue and leaves whatever has already been resolved alone. This is
+  /// for when what has been fetched is itself the problem — a download
+  /// wedged at 3%, a stream that plays silence, a file that came down
+  /// truncated. Everything describing the attempt goes: the running
+  /// process, the wait before the next one, the partial or finished
+  /// file, the resolved stream, the resume position.
+  ///
+  /// The caller is expected to have unloaded the item from the player
+  /// first if it was holding it — the file underneath is deleted here.
+  Future<void> restart(String id) async {
+    final item = byId(id);
+    if (item == null) return;
+
+    _cancelRetry(id);
+    // Disowns the probe and the download still running for the old
+    // attempt, so neither can write its answer into the new one.
+    _epochs[id] = _epochOf(id) + 1;
+    _previewWork.remove(id);
+    if (_currentItemId == id) await _cancelCurrent();
+
+    // Wiped in one go, with no await in the middle. The download just
+    // cancelled resumes its own tail the moment this yields, and that
+    // tail starts the next item in the queue — which can be this one.
+    // Half a restarted item left visible to that is how a row ends up
+    // reading "queued" on screen while it downloads underneath.
+    final orphan = item.filePath;
+    item
+      ..state = ItemState.queued
+      ..filePath = null
+      ..fileSizeBytes = null
+      ..audioOnlyFile = false
+      ..positionSeconds = 0
+      ..progress = 0
+      ..preview = null
+      ..error = null
+      ..upgradeSuggested = false
+      ..retries = 0;
+    DebugLogger.log(_tag, 'restart: ${item.url}');
+    _notify();
+
+    await StorageService.instance.deleteFile(orphan);
+    // Written straight away rather than debounced, for the same reason
+    // [setMode] is: the file this row named has just been deleted, and a
+    // queue file still pointing at it would survive the app closing in
+    // the next half second.
+    await save();
+    unawaited(_pump());
+  }
+
   /// Re-queues every item whose file is gone, after a cache clear.
   /// Empties the queue: every entry gone, nothing left to fetch.
   ///
@@ -519,6 +587,7 @@ class DownloadManager extends ChangeNotifier {
       timer.cancel();
     }
     _retryTimers.clear();
+    _epochs.clear();
     _items.clear();
     _notify();
     // Mark it owed before flushing. [flush] writes only what [_scheduleSave]
@@ -561,8 +630,12 @@ class DownloadManager extends ChangeNotifier {
     if (item.preview?.isFresh ?? false) return Future.value();
     if (!(previewAllowed?.call() ?? false)) return Future.value();
 
-    final work = _resolvePreview(item).whenComplete(() {
-      _previewWork.remove(id);
+    late final Future<void> work;
+    work = _resolvePreview(item).whenComplete(() {
+      // Only its own entry: a restart drops the pending probe and the
+      // next one takes the slot, and a late finisher clearing that would
+      // leave two probes racing for one item.
+      if (identical(_previewWork[id], work)) _previewWork.remove(id);
     });
     _previewWork[id] = work;
     return work;
@@ -572,16 +645,21 @@ class DownloadManager extends ChangeNotifier {
   /// gets. Silent throughout: the download behind it is the real answer,
   /// and this is only ever trying to beat it.
   Future<void> _resolvePreview(QueueItem item) async {
+    final epoch = _epochOf(item.id);
     for (var attempt = 0;; attempt++) {
       // Re-checked each time round: the item can be removed, finish
-      // downloading, or the connection can go metered, while a retry
-      // is still waiting.
+      // downloading, be restarted, or the connection can go metered,
+      // while a retry is still waiting.
       if (byId(item.id) == null || item.isPlayable) return;
+      if (_epochOf(item.id) != epoch) return;
       if (!(previewAllowed?.call() ?? false)) return;
 
       try {
         final probe = Stopwatch()..start();
         final source = await _backend.resolveStream(item.url, item.mode);
+        // The probe itself takes seconds, which is long enough for a
+        // restart to land in the middle of one.
+        if (_epochOf(item.id) != epoch) return;
         item.preview = StreamPreview(
           url: source.url,
           audioUrl: source.audioUrl,
@@ -708,6 +786,12 @@ class DownloadManager extends ChangeNotifier {
 
     _raceClocks[item.id] = Stopwatch()..start();
 
+    // What this run is for. A restart bumps it, and anything this run
+    // still has to say afterwards is about an attempt the user has
+    // already thrown away.
+    final epoch = _epochOf(item.id);
+    bool restarted() => _epochOf(item.id) != epoch;
+
     /// The handover to the player, once this download lands.
     Future<void>? swap;
 
@@ -735,6 +819,14 @@ class DownloadManager extends ChangeNotifier {
 
     try {
       final result = await download.done;
+      // A cancel that lost by a hair: the process finished between the
+      // restart asking it to stop and it stopping. The file is real, but
+      // it belongs to the attempt that was discarded.
+      if (restarted()) {
+        DebugLogger.log(_tag, 'restarted mid-download; dropping the file');
+        await StorageService.instance.deleteFile(result.filePath);
+        return;
+      }
       item
         ..state = ItemState.ready
         ..filePath = result.filePath
@@ -764,10 +856,12 @@ class DownloadManager extends ChangeNotifier {
       DebugLogger.log(_tag, 'cancelled: ${item.url}');
     } on YtdlpException catch (e) {
       DebugLogger.log(_tag, 'failed: ${item.url}: ${e.message}');
-      _scheduleRetry(item, e.message, e.upgradeSuggested);
+      // A restart has already put the row back in the queue; scheduling
+      // a retry for the run it cancelled would drag it out again.
+      if (!restarted()) _scheduleRetry(item, e.message, e.upgradeSuggested);
     } catch (e, s) {
       DebugLogger.error(_tag, e, s);
-      _scheduleRetry(item, '$e', false);
+      if (!restarted()) _scheduleRetry(item, '$e', false);
     } finally {
       if (_currentItemId == item.id) {
         _current = null;

@@ -295,6 +295,27 @@ class _HomePageState extends State<HomePage> {
     await _services.queue.remove(item.id);
   }
 
+  /// Throws away what has been fetched for [item] and starts it again.
+  ///
+  /// The player lets go first. mpv holds the file open while it is
+  /// loaded, so deleting it underneath would leave the app playing media
+  /// nothing is fetching any more — the same reason [_remove] does this.
+  ///
+  /// The row that was playing is then started again rather than left
+  /// silent: restarting the thing you are watching is a request to watch
+  /// it, and the stream resolves well before the file lands.
+  Future<void> _restart(QueueItem item) async {
+    final wasPlaying = _services.player.current?.id == item.id;
+    await _services.player.forget(item.id);
+    await _services.queue.restart(item.id);
+    if (!mounted) return;
+    if (!wasPlaying) {
+      _toast('Starting over.');
+      return;
+    }
+    await _play(item);
+  }
+
   /// Asks for [item] in [mode]: play it that way if it is ready,
   /// otherwise fetch it that way.
   Future<void> _selectMode(QueueItem item, PlaybackMode mode) async {
@@ -624,6 +645,7 @@ class _HomePageState extends State<HomePage> {
               onPlay: _play,
               onRemove: _remove,
               onRetry: (item) => services.queue.retry(item.id),
+              onRestart: _restart,
               onSelectMode: _selectMode,
             ),
           ),
@@ -639,6 +661,7 @@ class _QueueList extends StatelessWidget {
     required this.onPlay,
     required this.onRemove,
     required this.onRetry,
+    required this.onRestart,
     required this.onSelectMode,
   });
 
@@ -646,6 +669,7 @@ class _QueueList extends StatelessWidget {
   final void Function(QueueItem) onPlay;
   final void Function(QueueItem) onRemove;
   final void Function(QueueItem) onRetry;
+  final void Function(QueueItem) onRestart;
   final void Function(QueueItem, PlaybackMode) onSelectMode;
 
   @override
@@ -691,6 +715,7 @@ class _QueueList extends StatelessWidget {
             onPlay: () => onPlay(item),
             onRemove: () => onRemove(item),
             onRetry: () => onRetry(item),
+            onRestart: () => onRestart(item),
             onSelectMode: (mode) => onSelectMode(item, mode),
           ),
         );

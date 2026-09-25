@@ -53,6 +53,7 @@ Future<void> _pump(
               onPlay: () {},
               onRemove: () {},
               onRetry: () {},
+              onRestart: () {},
               onSelectMode: (_) {},
             ),
           ],

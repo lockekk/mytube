@@ -166,6 +166,16 @@ class QueueItem {
   /// Anything the user can start, by either route.
   bool get canStartNow => isPlayable || canPreview;
 
+  /// True when a restart would actually throw something away: a file, a
+  /// resolved stream, a download in flight, a failure, or a wait between
+  /// attempts.
+  ///
+  /// A queued item with none of those is already in the state a restart
+  /// would leave it in, and offering the option there is offering a tap
+  /// that does nothing.
+  bool get canRestart =>
+      state != ItemState.queued || filePath != null || preview != null;
+
   /// A link that points at *this video*, for copying and sharing on.
   ///
   /// [url] is usually already that — a shared watch link is canonicalised

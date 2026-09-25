@@ -19,6 +19,7 @@ class QueueTile extends StatelessWidget {
     required this.onPlay,
     required this.onRemove,
     required this.onRetry,
+    required this.onRestart,
     required this.onSelectMode,
     this.playProgress,
     this.isStreaming = false,
@@ -52,6 +53,11 @@ class QueueTile extends StatelessWidget {
   final VoidCallback onPlay;
   final VoidCallback onRemove;
   final VoidCallback onRetry;
+
+  /// Throws away what has been fetched for this item and starts it
+  /// over. Unlike [onRetry], which resumes the same attempt, this one
+  /// discards the file and the resolved stream first.
+  final VoidCallback onRestart;
 
   /// Asks for this item in the given mode: play it that way when it is
   /// ready, otherwise fetch it that way.
@@ -142,6 +148,7 @@ class QueueTile extends StatelessWidget {
                 canStream: canStream,
                 onRemove: onRemove,
                 onPlay: onPlay,
+                onRestart: onRestart,
                 onSelectMode: onSelectMode,
               ),
             ],
@@ -362,7 +369,7 @@ class _Subtitle extends StatelessWidget {
   }
 }
 
-enum _MenuAction { play, mode, copyLink, details, remove }
+enum _MenuAction { play, mode, copyLink, details, restart, remove }
 
 class _Menu extends StatelessWidget {
   const _Menu({
@@ -370,6 +377,7 @@ class _Menu extends StatelessWidget {
     required this.canStream,
     required this.onRemove,
     required this.onPlay,
+    required this.onRestart,
     required this.onSelectMode,
   });
 
@@ -378,6 +386,7 @@ class _Menu extends StatelessWidget {
   final void Function(PlaybackMode) onSelectMode;
   final VoidCallback onRemove;
   final VoidCallback onPlay;
+  final VoidCallback onRestart;
 
   @override
   Widget build(BuildContext context) {
@@ -396,6 +405,8 @@ class _Menu extends StatelessWidget {
             unawaited(_copyLink(context, item));
           case _MenuAction.details:
             _showError(context, item);
+          case _MenuAction.restart:
+            onRestart();
           case _MenuAction.remove:
             onRemove();
         }
@@ -464,6 +475,28 @@ class _Menu extends StatelessWidget {
               contentPadding: EdgeInsets.zero,
               leading: Icon(LucideIcons.alertCircle, size: 16),
               title: Text('Show error'),
+            ),
+          ),
+        // Below the error, above remove: it is the heavier answer to a
+        // row that is misbehaving rather than merely failed — a download
+        // that will not move, a stream that plays nothing, a file that
+        // came down wrong — and the only one of these that deletes
+        // something, so it sits with the other destructive entry.
+        if (item.canRestart)
+          PopupMenuItem(
+            value: _MenuAction.restart,
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(LucideIcons.refreshCw, size: 16),
+              title: const Text('Restart'),
+              subtitle: Text(
+                item.filePath != null
+                    // Worth spelling out: the row says "ready", and this
+                    // is the tap that makes it not ready again.
+                    ? 'Deletes the file and fetches it again'
+                    : 'Starts the download over',
+              ),
             ),
           ),
         const PopupMenuItem(
