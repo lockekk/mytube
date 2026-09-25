@@ -43,7 +43,7 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> play() {
     _arrived('play');
-    return _player.play();
+    return _player.play(fromSession: true);
   }
 
   @override

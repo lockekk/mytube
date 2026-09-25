@@ -9,6 +9,7 @@ import '../../services/core/app_services.dart';
 import '../../services/core/debug_logger.dart';
 import '../../services/core/network_policy.dart';
 import '../../services/core/settings_service.dart';
+import '../../services/playback/paired_devices.dart';
 import '../../services/storage/storage_service.dart';
 import '../../services/ytdlp/ytdlp_status.dart';
 import '../player/sleep_timer_sheet.dart';
@@ -130,6 +131,85 @@ class _SettingsPageState extends State<SettingsPage> {
     });
   }
 
+  /// What the row says without being opened.
+  static String _blockedSummary(SettingsService settings) {
+    final blocked = settings.audioDevicesBlocked;
+    if (blocked.isEmpty) {
+      return 'A car stereo presses play the moment it connects. Pick the '
+          'ones that must not start playback on their own.';
+    }
+    return 'Not allowed to start playback: ${blocked.join(', ')}';
+  }
+
+  Future<void> _pickBlockedDevices() async {
+    // Two sources, because neither is enough on its own. The paired list
+    // is the only place a device that is switched off exists — the car
+    // someone is deciding about while sitting at home — but it costs a
+    // permission that can be refused. What the app has watched connect
+    // costs nothing and covers the refusal.
+    await _services.player.refreshAudioDevices();
+    final paired = await PairedDevices.list();
+    if (!mounted) return;
+    final settings = _services.settings;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => ListenableBuilder(
+        listenable: settings,
+        builder: (context, _) {
+          final devices = PairedDevices.merge(
+            paired: paired,
+            seen: settings.audioDevicesSeen,
+            blocked: settings.audioDevicesBlocked,
+          );
+          return AlertDialog(
+            title: const Text('Bluetooth devices'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: devices.isEmpty
+                  ? Text(_emptyMessage(paired))
+                  : ListView(
+                      shrinkWrap: true,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.fromLTRB(8, 0, 8, 8),
+                          child: Text(
+                            'A ticked device may not start playback when it '
+                            'connects. It can still control what is already '
+                            'playing.',
+                          ),
+                        ),
+                        for (final device in devices)
+                          CheckboxListTile(
+                            dense: true,
+                            value: settings.audioDevicesBlocked
+                                .contains(device.name),
+                            title: Text(device.name),
+                            subtitle: Text(device.kind.label),
+                            onChanged: (value) => settings
+                                .setAudioDeviceBlocked(
+                                    device.name, value ?? false),
+                          ),
+                      ],
+                    ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Done'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  static String _emptyMessage(List<PairedDevice>? paired) => paired == null
+      ? 'MyTube could not read the paired list, so it can only offer '
+          'devices it has seen. Connect the device once with MyTube '
+          'running and it will appear here.'
+      : 'No Bluetooth audio devices are paired with this phone.';
+
   @override
   Widget build(BuildContext context) {
     final services = ServicesScope.of(context);
@@ -246,6 +326,14 @@ class _SettingsPageState extends State<SettingsPage> {
               subtitle: 'YouTube evens out how loud videos are and serves '
                   'the original file anyway, so quiet ones play well below '
                   'the site unless this does the same.',
+            ),
+
+            ListTile(
+              title: const Text('Bluetooth devices'),
+              subtitle: Text(_blockedSummary(settings)),
+              isThreeLine: true,
+              trailing: const Icon(LucideIcons.chevronRight, size: 18),
+              onTap: _pickBlockedDevices,
             ),
 
             const _SectionHeader('Appearance'),

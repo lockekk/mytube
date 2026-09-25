@@ -7,7 +7,7 @@
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mytube/services/playback/headphones.dart';
+import 'package:mytube/services/playback/audio_route.dart';
 
 /// A Bluetooth headset, as Android reports it: a product name, a type,
 /// and an id that is handed out fresh on every connection.
@@ -35,14 +35,24 @@ void main() {
   late bool playing;
   late int pauses;
   late int resumes;
-  late Headphones headphones;
+  late AudioRoute route;
+  late Set<String> blocked;
+  late List<String> seen;
 
   setUp(() {
     playing = true;
     pauses = 0;
     resumes = 0;
-    headphones = Headphones(
+    blocked = <String>{};
+    seen = <String>[];
+    route = AudioRoute(
       settle: Duration.zero,
+      isBlocked: blocked.contains,
+      noteDevice: seen.add,
+      onBlockedPlay: () async {
+        playing = false;
+        pauses++;
+      },
       onUnplugged: () async {
         if (!playing) return false;
         playing = false;
@@ -56,24 +66,24 @@ void main() {
     );
   });
 
-  tearDown(() => headphones.dispose());
+  tearDown(() => route.dispose());
 
   /// The settle delay is a real timer, even at zero.
   Future<void> settled() => Future<void>.delayed(Duration.zero);
 
   test('unplugging headphones pauses', () async {
-    await headphones.onDevicesChanged(
+    await route.onDevicesChanged(
         _gone({_device(id: '7', name: 'WH-1000XM4')}));
     expect(pauses, 1);
     expect(playing, isFalse);
   });
 
   test('the same headphones coming back resume it', () async {
-    await headphones.onDevicesChanged(
+    await route.onDevicesChanged(
         _gone({_device(id: '7', name: 'WH-1000XM4')}));
     // A reconnect is a new connection, so Android's id for it differs.
     // Matching on the id would mean never recognising anything.
-    await headphones.onDevicesChanged(
+    await route.onDevicesChanged(
         _back({_device(id: '11', name: 'WH-1000XM4')}));
     await settled();
     expect(resumes, 1);
@@ -81,9 +91,9 @@ void main() {
   });
 
   test('different headphones do not', () async {
-    await headphones.onDevicesChanged(
+    await route.onDevicesChanged(
         _gone({_device(id: '7', name: 'WH-1000XM4')}));
-    await headphones.onDevicesChanged(
+    await route.onDevicesChanged(
         _back({_device(id: '8', name: 'Pixel Buds')}));
     await settled();
     expect(resumes, 0);
@@ -93,9 +103,9 @@ void main() {
   test('the same name over a different connection does not', () async {
     // Wired and Bluetooth are two different devices however alike the
     // names are, and only one of them was unplugged.
-    await headphones.onDevicesChanged(
+    await route.onDevicesChanged(
         _gone({_device(id: '7', name: 'Shared Name')}));
-    await headphones.onDevicesChanged(_back({
+    await route.onDevicesChanged(_back({
       _device(
           id: '8', name: 'Shared Name', type: AudioDeviceType.wiredHeadphones)
     }));
@@ -104,10 +114,10 @@ void main() {
   });
 
   test('the user taking charge stops the waiting', () async {
-    await headphones.onDevicesChanged(
+    await route.onDevicesChanged(
         _gone({_device(id: '7', name: 'WH-1000XM4')}));
-    headphones.forget();
-    await headphones.onDevicesChanged(
+    route.forget();
+    await route.onDevicesChanged(
         _back({_device(id: '11', name: 'WH-1000XM4')}));
     await settled();
     expect(resumes, 0);
@@ -115,10 +125,10 @@ void main() {
 
   test('plugging headphones into an idle app does not start it', () async {
     playing = false;
-    await headphones.onDevicesChanged(
+    await route.onDevicesChanged(
         _gone({_device(id: '7', name: 'WH-1000XM4')}));
     expect(pauses, 0);
-    await headphones.onDevicesChanged(
+    await route.onDevicesChanged(
         _back({_device(id: '11', name: 'WH-1000XM4')}));
     await settled();
     expect(resumes, 0);
@@ -130,13 +140,13 @@ void main() {
     // The two signals are independent, and the broadcast usually wins
     // the race. The pause must not be asked for twice, and the device
     // that arrives second must still be the one waited for.
-    headphones.onNoisy();
+    route.onNoisy();
     await Future<void>.microtask(() {});
     expect(pauses, 1);
-    await headphones.onDevicesChanged(
+    await route.onDevicesChanged(
         _gone({_device(id: '7', name: 'WH-1000XM4')}));
     expect(pauses, 1, reason: 'already paused for this');
-    await headphones.onDevicesChanged(
+    await route.onDevicesChanged(
         _back({_device(id: '11', name: 'WH-1000XM4')}));
     await settled();
     expect(resumes, 1);
@@ -146,9 +156,9 @@ void main() {
     // Nothing said what left, so nothing can be recognised coming back.
     // Staying paused is the honest answer; the play button is right
     // there.
-    headphones.onNoisy();
+    route.onNoisy();
     await Future<void>.microtask(() {});
-    await headphones.onDevicesChanged(
+    await route.onDevicesChanged(
         _back({_device(id: '11', name: 'WH-1000XM4')}));
     await settled();
     expect(resumes, 0);
@@ -157,7 +167,7 @@ void main() {
   test('one headset leaves as several devices and returns as one',
       () async {
     // A Bluetooth headset is an A2DP sink and an SCO pair besides.
-    await headphones.onDevicesChanged(_gone({
+    await route.onDevicesChanged(_gone({
       _device(id: '7', name: 'WH-1000XM4'),
       _device(id: '8', name: 'WH-1000XM4', type: AudioDeviceType.bluetoothSco),
       _device(
@@ -167,7 +177,7 @@ void main() {
           isOutput: false),
     }));
     expect(pauses, 1, reason: 'one unplug, not three');
-    await headphones.onDevicesChanged(
+    await route.onDevicesChanged(
         _back({_device(id: '12', name: 'WH-1000XM4')}));
     await settled();
     expect(resumes, 1);
@@ -187,14 +197,14 @@ void main() {
     // face value is what left it paused for good: the headphones
     // stopped it and nothing ever picked it up again.
     test('it still resumes when they come back', () async {
-      headphones.noteSessionPause();
+      route.noteSessionPause();
       playing = false;
-      await headphones.onDevicesChanged(_gone({
+      await route.onDevicesChanged(_gone({
         _device(id: '7', name: 'WF-1000XM5', type: AudioDeviceType.bluetoothSco)
       }));
-      await headphones.onDevicesChanged(
+      await route.onDevicesChanged(
           _gone({_device(id: '8', name: 'WF-1000XM5')}));
-      await headphones.onDevicesChanged(
+      await route.onDevicesChanged(
           _back({_device(id: '9', name: 'WF-1000XM5')}));
       await settled();
       expect(resumes, 1);
@@ -204,28 +214,31 @@ void main() {
     test('a pause that has nothing to do with the unplug does not', () async {
       // Long enough ago to be its own event: the user paused, walked
       // away, and unplugged later. Nothing is owed.
-      headphones = Headphones(
+      route = AudioRoute(
         settle: Duration.zero,
         sessionPauseGrace: Duration.zero,
+        isBlocked: blocked.contains,
+        noteDevice: seen.add,
+        onBlockedPlay: () async {},
         onUnplugged: () async => false,
         onReplugged: () async => resumes++,
       );
-      headphones.noteSessionPause();
-      await headphones.onDevicesChanged(
+      route.noteSessionPause();
+      await route.onDevicesChanged(
           _gone({_device(id: '7', name: 'WF-1000XM5')}));
-      await headphones.onDevicesChanged(
+      await route.onDevicesChanged(
           _back({_device(id: '9', name: 'WF-1000XM5')}));
       await settled();
       expect(resumes, 0);
     });
 
     test('the app button still wins over the headset key', () async {
-      headphones.noteSessionPause();
+      route.noteSessionPause();
       playing = false;
-      await headphones.onDevicesChanged(
+      await route.onDevicesChanged(
           _gone({_device(id: '7', name: 'WF-1000XM5')}));
-      headphones.forget();
-      await headphones.onDevicesChanged(
+      route.forget();
+      await route.onDevicesChanged(
           _back({_device(id: '9', name: 'WF-1000XM5')}));
       await settled();
       expect(resumes, 0);
@@ -233,7 +246,7 @@ void main() {
   });
 
   test('the speaker is not headphones', () async {
-    await headphones.onDevicesChanged(_gone({
+    await route.onDevicesChanged(_gone({
       _device(
           id: '2', name: 'speaker', type: AudioDeviceType.builtInSpeaker),
     }));
@@ -241,9 +254,99 @@ void main() {
     expect(playing, isTrue);
   });
 
+  group('a device the user has blocked', () {
+    const car = 'Car Audio';
+
+    setUp(() => blocked.add(car));
+
+    test('is refused when it presses play on connecting', () async {
+      await route.onDevicesChanged(
+          _back({_device(id: '3', name: 'Car Audio')}));
+      expect(route.allowsPlayFromSession(), isFalse);
+    });
+
+    test('does not refuse a play long after it connected', () async {
+      // A person pressing the button on the dashboard, which is not the
+      // thing being blocked.
+      route = AudioRoute(
+        settle: Duration.zero,
+        connectGrace: Duration.zero,
+        isBlocked: blocked.contains,
+        noteDevice: seen.add,
+        onBlockedPlay: () async {},
+        onUnplugged: () async => false,
+        onReplugged: () async => resumes++,
+      );
+      await route.onDevicesChanged(
+          _back({_device(id: '3', name: 'Car Audio')}));
+      expect(route.allowsPlayFromSession(), isTrue);
+    });
+
+    test('is undone when its play outran the news that it connected',
+        () async {
+      // The order the earbuds taught us to expect: the device's key
+      // press arrives seconds before Android says the device is there.
+      expect(route.allowsPlayFromSession(), isTrue);
+      await route.onDevicesChanged(
+          _back({_device(id: '3', name: 'Car Audio')}));
+      expect(pauses, 1);
+      expect(playing, isFalse);
+    });
+
+    test('is not resumed for, even when it is owed one', () async {
+      await route.onDevicesChanged(
+          _gone({_device(id: '3', name: 'Car Audio')}));
+      expect(pauses, 1, reason: 'leaving the car still pauses');
+      await route.onDevicesChanged(
+          _back({_device(id: '4', name: 'Car Audio')}));
+      await settled();
+      expect(resumes, 0, reason: 'but coming back does not start it again');
+    });
+
+    test('leaves other devices alone', () async {
+      await route.onDevicesChanged(
+          _back({_device(id: '5', name: 'WF-1000XM5')}));
+      expect(route.allowsPlayFromSession(), isTrue);
+    });
+  });
+
+  test('one headset is one entry in the list, however it connects',
+      () async {
+    // The bug this exists for: a headset is an A2DP sink and an SCO
+    // pair besides, so keying the list by connection listed the same
+    // earbuds three times — and ticking one of them left the other two
+    // free to start playback.
+    await route.onDevicesChanged(_back({
+      _device(id: '3', name: 'WF-1000XM5'),
+      _device(id: '4', name: 'WF-1000XM5', type: AudioDeviceType.bluetoothSco),
+    }));
+    expect(seen.toSet(), {'WF-1000XM5'});
+  });
+
+  test('blocking a name blocks it over any connection', () async {
+    blocked.add('Car Audio');
+    // Arrives over SCO this time; it was A2DP that was ticked.
+    await route.onDevicesChanged(_back({
+      _device(id: '3', name: 'Car Audio', type: AudioDeviceType.bluetoothSco),
+    }));
+    expect(route.allowsPlayFromSession(), isFalse);
+  });
+
+  test('every bluetooth output that turns up is offered for blocking',
+      () async {
+    await route.onDevicesChanged(_back({
+      _device(id: '3', name: 'Car Audio'),
+      _device(id: '4', name: 'speaker', type: AudioDeviceType.builtInSpeaker),
+      _device(id: '5', name: 'Mic', isOutput: false),
+    }));
+    expect(seen, ['Car Audio'],
+        reason: 'a built-in speaker cannot press play, and an input is '
+            'not something sound comes out of');
+  });
+
   test('a route Android only reshuffles is not an unplug', () async {
     final device = _device(id: '7', name: 'WH-1000XM4');
-    await headphones.onDevicesChanged(AudioDevicesChangedEvent(
+    await route.onDevicesChanged(AudioDevicesChangedEvent(
       devicesRemoved: {device},
       devicesAdded: {device},
     ));

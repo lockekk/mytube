@@ -12,8 +12,26 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../core/debug_logger.dart';
 
-/// Pausing when the headphones go away, and picking up again when
-/// *those* headphones come back.
+/// What the route the sound takes is allowed to do to playback.
+///
+/// Two rules live here, and they are two because one signal cannot
+/// separate them. Headphones going away pauses, and *those* headphones
+/// coming back picks up again. A device that connects and presses play
+/// — which is what a car stereo does — is refused.
+///
+/// The split between them is cause, not device: a car stereo and a pair
+/// of earbuds both arrive as `bluetoothA2dp` and both send a play as
+/// they connect, so no test of the device could tell them apart. What
+/// differs is what the app was doing. A resume is the app's own play,
+/// owed to a device it was already waiting for because that device's
+/// departure is what paused it. The car's play is a command from
+/// outside, on the back of a connection nothing was waiting for.
+///
+/// The one case cause cannot settle is a device that *was* owed a
+/// resume and should still not get one — the car you were listening
+/// through when you parked. Nothing observable distinguishes that from
+/// headphones, so it is not guessed at: [isBlocked] answers it, from a
+/// list the user ticks.
 ///
 /// This is not an interruption in the audio-focus sense, which is why
 /// it does not live in [AudioFocus]: nothing else wants to be heard, so
@@ -31,14 +49,18 @@ import '../core/debug_logger.dart';
 /// Only Android and iOS report any of this. On desktop audio_session
 /// has no platform behind it and these streams never fire, which is
 /// the right answer there: a desktop's speakers are not a surprise.
-class Headphones {
-  static const _tag = 'Headphones';
+class AudioRoute {
+  static const _tag = 'AudioRoute';
 
-  Headphones({
+  AudioRoute({
     required this.onUnplugged,
     required this.onReplugged,
+    required this.onBlockedPlay,
+    required this.isBlocked,
+    required this.noteDevice,
     this.settle = const Duration(milliseconds: 600),
     this.sessionPauseGrace = const Duration(seconds: 8),
+    this.connectGrace = const Duration(seconds: 60),
   });
 
   /// The headphones are gone: stop making noise.
@@ -50,6 +72,32 @@ class Headphones {
 
   /// The same headphones are back and the pause was ours to undo.
   final Future<void> Function() onReplugged;
+
+  /// A blocked device got playback started anyway, because its play
+  /// arrived before Android said it had connected. Undo it.
+  final Future<void> Function() onBlockedPlay;
+
+  /// Whether the user has said this device may not start playback.
+  ///
+  /// Asked by name, not by the key the rest of this class matches on.
+  /// One headset is an A2DP sink and an SCO pair besides, and to the
+  /// person ticking a box that is one pair of earbuds, not three
+  /// devices — so a name blocked is blocked however it connects.
+  final bool Function(String name) isBlocked;
+
+  /// Remembers a device by name, so the settings list has something to
+  /// offer even where the paired list cannot be read.
+  final void Function(String name) noteDevice;
+
+  /// How long after a blocked device connects its play commands are
+  /// refused.
+  ///
+  /// A minute, which is long by the standards of everything else here.
+  /// A head unit does not always ask the moment the link is up — some
+  /// wait for the radio to finish booting — and the cost of overshoot
+  /// is small: after a minute, a play is plainly a person pressing a
+  /// button on the dashboard, and that still works.
+  final Duration connectGrace;
 
   /// How long after a pause from the media session an unplug still
   /// counts as part of the same event.
@@ -85,6 +133,14 @@ class Headphones {
     AudioDeviceType.airPlay,
   };
 
+  /// The connections a device can be blocked over, which is the same
+  /// as the ones that can press play at you.
+  static const _bluetooth = <AudioDeviceType>{
+    AudioDeviceType.bluetoothA2dp,
+    AudioDeviceType.bluetoothSco,
+    AudioDeviceType.bluetoothLe,
+  };
+
   final _subs = <StreamSubscription<dynamic>>[];
   bool _watching = false;
 
@@ -104,6 +160,16 @@ class Headphones {
   /// When a pause last came in from the media session.
   DateTime? _sessionPausedAt;
 
+  /// When a blocked device last connected, and which one. A play
+  /// arriving in the meantime is that device's, not the user's.
+  DateTime? _blockedArrivedAt;
+  String? _blockedDevice;
+
+  /// When the media session last got a play through. Read on a blocked
+  /// device's arrival, for the case where its play outran Android's own
+  /// news that it had connected.
+  DateTime? _sessionPlayedAt;
+
   /// Starts watching. Cheap to call again; the first call wins.
   ///
   /// Called when playback starts rather than at startup, because until
@@ -115,12 +181,28 @@ class Headphones {
       final session = await AudioSession.instance;
       _subs.add(session.becomingNoisyEventStream.listen((_) => onNoisy()));
       _subs.add(session.devicesChangedEventStream.listen(onDevicesChanged));
+      await refresh();
     } catch (e) {
       DebugLogger.log(_tag, 'could not watch the audio route: $e');
       // Torn down rather than left half-built: the next play tries
       // again, and a surviving subscription would then be doubled up —
       // which is one pause too many for one unplug.
       _unsubscribe();
+    }
+  }
+
+  /// Notes whatever is connected this moment.
+  ///
+  /// Devices that were already there when the app started send no
+  /// change event, so without this the settings list would be empty
+  /// for exactly the device someone opens it to block — the car they
+  /// are sitting in.
+  Future<void> refresh() async {
+    try {
+      final session = await AudioSession.instance;
+      _noteArrivals(await session.getDevices(includeInputs: false));
+    } catch (e) {
+      DebugLogger.log(_tag, 'could not list the audio devices: $e');
     }
   }
 
@@ -140,6 +222,7 @@ class Headphones {
   /// stays wherever they just put it, whatever the headphones do next.
   void forget() {
     _sessionPausedAt = null;
+    _sessionPlayedAt = null;
     if (!_owedResume && _left.isEmpty) return;
     DebugLogger.log(_tag, 'no longer waiting for the headphones');
     _settleTimer?.cancel();
@@ -164,8 +247,67 @@ class Headphones {
     // A device reported as leaving and arriving in the same breath never
     // really went: that is Android reshuffling a route it is keeping.
     gone.removeAll(back);
+    _noteArrivals(event.devicesAdded);
     if (gone.isNotEmpty) await _unplugged(gone);
     if (back.isNotEmpty) _replugged(back);
+    await _blockedArrivals(back);
+  }
+
+  /// Puts every Bluetooth output that turns up on the list the settings
+  /// screen offers. Only Bluetooth: a wired pair has no name worth
+  /// showing and cannot press play, and the phone's own speaker is not
+  /// something anyone needs to block.
+  void _noteArrivals(Set<AudioDevice> devices) {
+    for (final device in devices) {
+      if (!device.isOutput || !_bluetooth.contains(device.type)) continue;
+      noteDevice(device.name);
+    }
+  }
+
+  /// The device's own name out of the key [_identify] builds.
+  static String nameIn(String key) {
+    final split = key.indexOf(':');
+    return split < 0 ? key : key.substring(split + 1);
+  }
+
+  bool _keyIsBlocked(String key) => isBlocked(nameIn(key));
+
+  /// A device the user has blocked just connected. Nothing it says for
+  /// the next [connectGrace] counts as the user speaking.
+  Future<void> _blockedArrivals(Set<String> back) async {
+    final blocked = back.where(_keyIsBlocked).toList();
+    if (blocked.isEmpty) return;
+    _blockedArrivedAt = DateTime.now();
+    _blockedDevice = blocked.first;
+    DebugLogger.log(_tag, 'blocked device connected: ${blocked.join(', ')}');
+    // The other order. The pause side of this class already knows that
+    // a device's key press can outrun Android's news about the device
+    // by seconds — that is why [noteSessionPause] exists — and there is
+    // no reason a connection should behave differently. If a play got
+    // through just before this arrival, it was this device's doing.
+    final played = _sessionPlayedAt;
+    if (played == null) return;
+    if (DateTime.now().difference(played) >= sessionPauseGrace) return;
+    _sessionPlayedAt = null;
+    DebugLogger.log(_tag, 'it had already started playback: undoing that');
+    await onBlockedPlay();
+  }
+
+  /// Whether a play arriving from the media session is the user's, or
+  /// the noise a device makes on connecting.
+  ///
+  /// Only a blocked device is refused. Everything else is taken at its
+  /// word: a play from a notification, a lock screen or a headset is
+  /// how most playback starts, and refusing those on a guess would
+  /// break far more than it fixed.
+  bool allowsPlayFromSession() {
+    final at = _blockedArrivedAt;
+    if (at == null || DateTime.now().difference(at) >= connectGrace) {
+      _sessionPlayedAt = DateTime.now();
+      return true;
+    }
+    DebugLogger.log(_tag, 'refused a play from $_blockedDevice');
+    return false;
   }
 
   Future<void> _unplugged(Set<String> gone) async {
@@ -205,6 +347,13 @@ class Headphones {
       // never said what left. With nothing to compare against, staying
       // paused is the honest answer: the play button is right there.
       DebugLogger.log(_tag, 'headphones back, but it is not known which left');
+      return;
+    }
+    final matched = back.where(_left.contains).toList();
+    if (matched.any(_keyIsBlocked)) {
+      DebugLogger.log(_tag, 'back, but blocked from resuming: $matched');
+      _owedResume = false;
+      _left = const {};
       return;
     }
     if (!back.any(_left.contains)) {

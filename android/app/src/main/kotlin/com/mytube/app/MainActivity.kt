@@ -23,6 +23,7 @@ class MainActivity : AudioServiceActivity() {
     }
 
     private var ytdlp: YtdlpPlugin? = null
+    private var bluetooth: BluetoothPlugin? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,11 +75,36 @@ class MainActivity : AudioServiceActivity() {
             Log.e(TAG, "failed to register the yt-dlp bridge", e)
             null
         }
+        // Takes the activity, not the application context: it has a
+        // permission to ask for, and only an activity can ask.
+        bluetooth = try {
+            BluetoothPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
+        } catch (e: Throwable) {
+            Log.e(TAG, "failed to register the bluetooth bridge", e)
+            null
+        }
+    }
+
+    /**
+     * Android reports a permission answer to the activity that asked,
+     * which is this one however deep the asking was. Forwarded so the
+     * plugin holding the waiting call can finish it; without this its
+     * `list` would never return and the dialog would spin for ever.
+     */
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        bluetooth?.onPermissionResult(requestCode)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         ytdlp?.dispose()
         ytdlp = null
+        bluetooth?.dispose()
+        bluetooth = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 }

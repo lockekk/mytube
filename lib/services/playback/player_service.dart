@@ -11,7 +11,7 @@ import '../core/debug_logger.dart';
 import '../core/settings_service.dart';
 import '../queue/download_manager.dart';
 import 'audio_focus.dart';
-import 'headphones.dart';
+import 'audio_route.dart';
 import 'loudness.dart';
 
 /// Playback for the queue: one media_kit [Player] shared by every item,
@@ -24,6 +24,13 @@ class PlayerService extends ChangeNotifier {
 
   PlayerService(this._queue) {
     _wire();
+    // At startup, not on the first play. The unplug half of this could
+    // afford to wait — nothing is playing, so nothing can be
+    // interrupted — but the block half cannot: a car stereo connecting
+    // to an app that has played nothing yet is exactly the case it
+    // exists for, and a watcher that has not started sees no device to
+    // refuse the play from.
+    unawaited(_route.watch());
   }
 
   final DownloadManager _queue;
@@ -55,12 +62,25 @@ class PlayerService extends ChangeNotifier {
   );
 
   /// The other half of "something else is happening to the sound": not
-  /// another app wanting it, but the headphones it was going to being
-  /// taken away.
-  late final Headphones _headphones = Headphones(
+  /// another app wanting it, but a change in where it was going — the
+  /// headphones taken away, or a car stereo arriving and helping itself
+  /// to the play button.
+  late final AudioRoute _route = AudioRoute(
     onUnplugged: _pauseForUnplug,
     onReplugged: _resumeAfterUnplug,
+    onBlockedPlay: _pauseForBlockedDevice,
+    // Read through on every call, never torn off: the set is replaced
+    // when the user ticks a box, and a tear-off would hold the one that
+    // existed the first time anything played.
+    isBlocked: (key) =>
+        SettingsService.instance.audioDevicesBlocked.contains(key),
+    noteDevice: (key) =>
+        unawaited(SettingsService.instance.noteAudioDevice(key)),
   );
+
+  /// Lists what is connected now, so the settings screen can offer the
+  /// device someone is sitting in front of rather than an empty list.
+  Future<void> refreshAudioDevices() => _route.refresh();
 
   /// True while a duck is in force, so the restore can be made
   /// idempotent and can be driven from more than one place.
@@ -400,7 +420,7 @@ class PlayerService extends ChangeNotifier {
     _cancelStreamWatchdog();
     // A new item is a fresh start; whatever the last one was waiting
     // for, it is not waiting any more.
-    _headphones.forget();
+    _route.forget();
     _source = localPath == null ? _Source.stream : _Source.file;
     DebugLogger.log(
         _tag, 'opening ${item.title} from ${_source.name}');
@@ -731,7 +751,7 @@ class PlayerService extends ChangeNotifier {
     // this. A notification, a lock screen or a headset button is not
     // the app's play button, and a Bluetooth headset dropping off is
     // exactly the moment stray media keys turn up.
-    _headphones.forget();
+    _route.forget();
     // Routed through this class's own play/pause rather than the
     // player's toggle, so starting always claims the audio focus first.
     if (_playing) {
@@ -744,26 +764,34 @@ class PlayerService extends ChangeNotifier {
   /// Starts playing, taking the audio focus first so whatever else is
   /// making noise — YouTube, a podcast — stops rather than plays over
   /// the top of this.
-  Future<void> play() async {
+  /// [fromSession] says the command came from outside the app. A device
+  /// the user has blocked is refused here: a car stereo pressing play
+  /// as it connects is the device asking, not the person.
+  Future<void> play({bool fromSession = false}) async {
+    if (fromSession && !_route.allowsPlayFromSession()) {
+      DebugLogger.log(_tag, 'refused a play from a blocked device');
+      return;
+    }
     _pausedByInterruption = false;
     await _focus.take();
-    // Only now is there anything for an unplug to interrupt, which is
-    // why the watch starts here rather than at startup. After the first
-    // play it costs nothing.
-    await _headphones.watch();
+    // A no-op once the watch from the constructor has taken. It is
+    // here for the case where that one failed, so a route watcher is
+    // never missing for the whole life of the app because of one bad
+    // moment at startup.
+    await _route.watch();
     await player.play();
   }
 
   /// [fromSession] says the command came from outside the app: the
   /// notification, the lock screen, or a headset's own media key.
   /// Earbuds send one of those as they disconnect, which is why the
-  /// unplug watcher is told about it — see [Headphones.noteSessionPause].
+  /// unplug watcher is told about it — see [AudioRoute.noteSessionPause].
   Future<void> pause({bool fromSession = false}) async {
     // A pause of the user's own keeps the focus: they are expected back,
     // and the notification's play button should not have to fight for it
     // again. It is released when playback stops for good.
     _pausedByInterruption = false;
-    if (fromSession) _headphones.noteSessionPause();
+    if (fromSession) _route.noteSessionPause();
     await player.pause();
   }
 
@@ -790,6 +818,14 @@ class PlayerService extends ChangeNotifier {
     if (!_playing) return false;
     await player.pause();
     return true;
+  }
+
+  /// A blocked device started playback before Android admitted it had
+  /// connected. Put it back, without arming anything: this device is
+  /// owed nothing.
+  Future<void> _pauseForBlockedDevice() async {
+    if (!_playing) return;
+    await player.pause();
   }
 
   Future<void> _resumeAfterUnplug() async {
@@ -831,7 +867,7 @@ class PlayerService extends ChangeNotifier {
   /// is replaced. Stopping is not the same as starting again.
   Future<void> stop() async {
     _pausedByInterruption = false;
-    _headphones.forget();
+    _route.forget();
     await player.pause();
     await _focus.release();
     _releaseWakelock();
@@ -1005,7 +1041,7 @@ class PlayerService extends ChangeNotifier {
     _cancelStreamWatchdog();
     _publishTimer?.cancel();
     unawaited(_stateChanges.close());
-    _headphones.dispose();
+    _route.dispose();
     unawaited(_focus.release());
     unawaited(WakelockPlus.disable().catchError((Object _) {}));
     unawaited(player.dispose());

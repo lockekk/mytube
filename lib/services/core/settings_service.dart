@@ -66,6 +66,12 @@ class SettingsService extends ChangeNotifier {
   static const _kStreamWhileDownloading = 'streamWhileDownloading';
   static const _kAutoPlayOnAdd = 'autoPlayOnAdd';
   static const _kNormalizeLoudness = 'normalizeLoudness';
+  // Version-2 keys. The originals held `kind:name`, which listed one
+  // headset three times over — it is an A2DP sink and an SCO pair — and
+  // meant blocking one connection of a device left the others free.
+  // Names are what the person ticking the box is choosing between.
+  static const _kDevicesSeen = 'audioDevicesSeen2';
+  static const _kDevicesBlocked = 'audioDevicesBlocked2';
 
   SharedPreferences? _prefs;
 
@@ -85,6 +91,8 @@ class SettingsService extends ChangeNotifier {
   StreamPolicy _streamWhileDownloading = StreamPolicy.wifiOnly;
   bool _autoPlayOnAdd = true;
   bool _normalizeLoudness = true;
+  List<String> _audioDevicesSeen = const [];
+  Set<String> _audioDevicesBlocked = const {};
 
   /// Hold the screen awake while a video is playing.
   bool get keepScreenOnForVideo => _keepScreenOnForVideo;
@@ -193,6 +201,52 @@ class SettingsService extends ChangeNotifier {
   /// would rather ride the volume key themselves — can say so here.
   bool get normalizeLoudness => _normalizeLoudness;
 
+  /// Names of Bluetooth outputs this app has seen, newest first.
+  ///
+  /// A fallback for the settings list, which prefers the paired list
+  /// Android keeps. That list needs the Nearby-devices permission, and
+  /// it can be refused; this one costs nothing and covers anything that
+  /// has connected once while the app was running.
+  List<String> get audioDevicesSeen => List.unmodifiable(_audioDevicesSeen);
+
+  /// Devices that may not start playback: they are refused when they
+  /// ask, and playback is never resumed for them. A car stereo that
+  /// announces itself by pressing play is the case this is for.
+  Set<String> get audioDevicesBlocked => _audioDevicesBlocked;
+
+  /// How many devices are remembered. Long enough for a car, a desk
+  /// speaker and a couple of headsets; short enough that a rental or a
+  /// friend's stereo ages out instead of accumulating for ever.
+  static const _maxDevicesSeen = 12;
+
+  /// Records a device, newest first. Returns true when the list
+  /// changed, so a caller can avoid a needless write.
+  Future<bool> noteAudioDevice(String name) async {
+    if (_audioDevicesSeen.isNotEmpty && _audioDevicesSeen.first == name) {
+      return false;
+    }
+    final next = [name, ..._audioDevicesSeen.where((d) => d != name)];
+    if (next.length > _maxDevicesSeen) {
+      next.removeRange(_maxDevicesSeen, next.length);
+    }
+    _audioDevicesSeen = next;
+    notifyListeners();
+    await _prefs?.setStringList(_kDevicesSeen, next);
+    return true;
+  }
+
+  Future<void> setAudioDeviceBlocked(String name, bool blocked) async {
+    final next = Set<String>.of(_audioDevicesBlocked);
+    if (blocked) {
+      next.add(name);
+    } else {
+      next.remove(name);
+    }
+    _audioDevicesBlocked = next;
+    notifyListeners();
+    await _prefs?.setStringList(_kDevicesBlocked, next.toList());
+  }
+
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     _prefs = prefs;
@@ -216,6 +270,9 @@ class SettingsService extends ChangeNotifier {
         StreamPolicy.fromName(prefs.getString(_kStreamWhileDownloading));
     _autoPlayOnAdd = prefs.getBool(_kAutoPlayOnAdd) ?? true;
     _normalizeLoudness = prefs.getBool(_kNormalizeLoudness) ?? true;
+    _audioDevicesSeen = prefs.getStringList(_kDevicesSeen) ?? const [];
+    _audioDevicesBlocked =
+        (prefs.getStringList(_kDevicesBlocked) ?? const []).toSet();
     _themeMode = ThemeMode.values.firstWhere(
       (m) => m.name == prefs.getString(_kThemeMode),
       orElse: () => ThemeMode.system,
