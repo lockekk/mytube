@@ -11,6 +11,7 @@ import '../core/debug_logger.dart';
 import '../core/settings_service.dart';
 import '../queue/download_manager.dart';
 import 'audio_focus.dart';
+import 'headphones.dart';
 import 'loudness.dart';
 
 /// Playback for the queue: one media_kit [Player] shared by every item,
@@ -51,6 +52,14 @@ class PlayerService extends ChangeNotifier {
     onPause: _pauseForInterruption,
     onResume: _resumeAfterInterruption,
     onDuck: _duck,
+  );
+
+  /// The other half of "something else is happening to the sound": not
+  /// another app wanting it, but the headphones it was going to being
+  /// taken away.
+  late final Headphones _headphones = Headphones(
+    onUnplugged: _pauseForUnplug,
+    onReplugged: _resumeAfterUnplug,
   );
 
   /// True while a duck is in force, so the restore can be made
@@ -389,6 +398,9 @@ class PlayerService extends ChangeNotifier {
       return;
     }
     _cancelStreamWatchdog();
+    // A new item is a fresh start; whatever the last one was waiting
+    // for, it is not waiting any more.
+    _headphones.forget();
     _source = localPath == null ? _Source.stream : _Source.file;
     DebugLogger.log(
         _tag, 'opening ${item.title} from ${_source.name}');
@@ -711,6 +723,15 @@ class PlayerService extends ChangeNotifier {
 
   Future<void> togglePlayPause() async {
     if (_current == null) return;
+    // The button in the app, and only that one: this is the user taking
+    // charge, so a pause waiting for its headphones to come back stops
+    // waiting. Playback is now wherever they have just put it.
+    //
+    // The media session's own play and pause deliberately do not do
+    // this. A notification, a lock screen or a headset button is not
+    // the app's play button, and a Bluetooth headset dropping off is
+    // exactly the moment stray media keys turn up.
+    _headphones.forget();
     // Routed through this class's own play/pause rather than the
     // player's toggle, so starting always claims the audio focus first.
     if (_playing) {
@@ -726,14 +747,23 @@ class PlayerService extends ChangeNotifier {
   Future<void> play() async {
     _pausedByInterruption = false;
     await _focus.take();
+    // Only now is there anything for an unplug to interrupt, which is
+    // why the watch starts here rather than at startup. After the first
+    // play it costs nothing.
+    await _headphones.watch();
     await player.play();
   }
 
-  Future<void> pause() async {
+  /// [fromSession] says the command came from outside the app: the
+  /// notification, the lock screen, or a headset's own media key.
+  /// Earbuds send one of those as they disconnect, which is why the
+  /// unplug watcher is told about it — see [Headphones.noteSessionPause].
+  Future<void> pause({bool fromSession = false}) async {
     // A pause of the user's own keeps the focus: they are expected back,
     // and the notification's play button should not have to fight for it
     // again. It is released when playback stops for good.
     _pausedByInterruption = false;
+    if (fromSession) _headphones.noteSessionPause();
     await player.pause();
   }
 
@@ -747,6 +777,27 @@ class PlayerService extends ChangeNotifier {
     if (!_pausedByInterruption) return;
     _pausedByInterruption = false;
     await player.play();
+  }
+
+  /// The headphones went away. Reports whether there was anything to
+  /// pause, which is what decides whether plugging them back in owes a
+  /// resume.
+  ///
+  /// Deliberately not [_pausedByInterruption]: that flag belongs to the
+  /// audio focus, and nothing about an unplug moves the focus anywhere.
+  /// Holding on to it is also what makes the resume instant.
+  Future<bool> _pauseForUnplug() async {
+    if (!_playing) return false;
+    await player.pause();
+    return true;
+  }
+
+  Future<void> _resumeAfterUnplug() async {
+    if (_current == null || _playing) return;
+    // Through [play] rather than the player directly, so the focus is
+    // asked for again: it may well have gone to another app during the
+    // silence.
+    await play();
   }
 
   Future<void> seek(Duration to) async {
@@ -780,6 +831,7 @@ class PlayerService extends ChangeNotifier {
   /// is replaced. Stopping is not the same as starting again.
   Future<void> stop() async {
     _pausedByInterruption = false;
+    _headphones.forget();
     await player.pause();
     await _focus.release();
     _releaseWakelock();
@@ -953,6 +1005,7 @@ class PlayerService extends ChangeNotifier {
     _cancelStreamWatchdog();
     _publishTimer?.cancel();
     unawaited(_stateChanges.close());
+    _headphones.dispose();
     unawaited(_focus.release());
     unawaited(WakelockPlus.disable().catchError((Object _) {}));
     unawaited(player.dispose());
