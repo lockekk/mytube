@@ -6,25 +6,19 @@ import '../../models/queue_item.dart';
 /// a backend is asked for, and both backends have to agree on it.
 enum DownloadQuality {
   /// Whatever YouTube serves at its best, merged. Large.
-  best(label: 'Best', detail: 'Best available', cap: null),
+  best(label: 'Best', cap: null),
 
   /// Enough for a phone screen at a fraction of the bytes.
-  small(label: '720p', detail: 'Smaller — up to 720p', cap: 720),
+  small(label: '720p', cap: 720),
 
   /// For talks and anything where the picture barely matters.
-  smallest(label: '360p', detail: 'Smallest — up to 360p', cap: 360);
+  smallest(label: '360p', cap: 360);
 
-  const DownloadQuality({
-    required this.label,
-    required this.detail,
-    required this.cap,
-  });
+  const DownloadQuality({required this.label, required this.cap});
 
-  /// Short name for a segmented button.
+  /// Short name for a segmented button, and the only text Settings
+  /// shows for it. A resolution names itself.
   final String label;
-
-  /// One line describing the choice, for the settings subtitle.
-  final String detail;
 
   /// Preferred ceiling on picture height, or null for no ceiling.
   final int? cap;

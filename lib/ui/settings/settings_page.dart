@@ -134,10 +134,7 @@ class _SettingsPageState extends State<SettingsPage> {
   /// What the row says without being opened.
   static String _blockedSummary(SettingsService settings) {
     final blocked = settings.audioDevicesBlocked;
-    if (blocked.isEmpty) {
-      return 'A car stereo presses play the moment it connects. Pick the '
-          'ones that must not start playback on their own.';
-    }
+    if (blocked.isEmpty) return 'None blocked';
     return 'Not allowed to start playback: ${blocked.join(', ')}';
   }
 
@@ -282,17 +279,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 onCheck: _checkYtdlp,
               ),
             ),
-            ListTile(
-              title: const Text('Download'),
-              subtitle: NetworkStatus.hasCellular
-                  ? const Text(
-                      'One answer per connection. Mobile data starts at '
-                      'sound only — a picture is roughly ten times the '
-                      'bytes — and either can be changed here.',
-                    )
-                  : null,
-              isThreeLine: NetworkStatus.hasCellular,
-            ),
+            const ListTile(title: Text('Download')),
             ..._downloadTier(DownloadNetwork.wifi, settings),
             if (NetworkStatus.hasCellular)
               ..._downloadTier(DownloadNetwork.cellular, settings),
@@ -303,15 +290,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
 
             const _SectionHeader('Playback'),
-            const ListTile(
-              title: Text('Stream while downloading'),
-              subtitle: Text(
-                'Start watching in a second or two instead of waiting for '
-                'the download to finish. Uses extra data while it runs — '
-                'the offline copy is still saved either way.',
-              ),
-              isThreeLine: true,
-            ),
+            const ListTile(title: Text('Stream while downloading')),
             Padding(
               padding: const EdgeInsets.fromLTRB(
                   AppTheme.gutter, 0, AppTheme.gutter, 8),
@@ -331,9 +310,6 @@ class _SettingsPageState extends State<SettingsPage> {
               value: settings.autoPlayOnAdd,
               onChanged: settings.setAutoPlayOnAdd,
               title: 'Play shared links right away',
-              subtitle: 'With nothing playing, a link you add starts on its '
-                  'own. If something is already playing, it just downloads '
-                  'and waits its turn.',
             ),
             _SettingSwitch(
               value: settings.keepScreenOnForVideo,
@@ -354,15 +330,11 @@ class _SettingsPageState extends State<SettingsPage> {
               value: settings.normalizeLoudness,
               onChanged: settings.setNormalizeLoudness,
               title: 'Match YouTube\u2019s volume',
-              subtitle: 'YouTube evens out how loud videos are and serves '
-                  'the original file anyway, so quiet ones play well below '
-                  'the site unless this does the same.',
             ),
 
             ListTile(
               title: const Text('Bluetooth devices'),
               subtitle: Text(_blockedSummary(settings)),
-              isThreeLine: true,
               trailing: const Icon(LucideIcons.chevronRight, size: 18),
               onTap: _pickBlockedDevices,
             ),
@@ -551,23 +523,16 @@ class _SettingSwitch extends StatelessWidget {
     required this.value,
     required this.onChanged,
     required this.title,
-    this.subtitle,
   });
 
   final bool value;
   final ValueChanged<bool> onChanged;
   final String title;
 
-  /// Optional line under the title, for a switch whose name cannot
-  /// carry the whole rule on its own.
-  final String? subtitle;
-
   @override
   Widget build(BuildContext context) {
     return ListTile(
       title: Text(title),
-      subtitle: subtitle == null ? null : Text(subtitle!),
-      isThreeLine: subtitle != null,
       // The whole row toggles, as SwitchListTile did.
       onTap: () => onChanged(!value),
       trailing: Transform.scale(

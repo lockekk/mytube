@@ -14,21 +14,19 @@ import 'debug_logger.dart';
 /// user's call rather than a constant.
 enum StreamPolicy {
   /// Never. An item plays when its file has landed, as it always did.
-  off(label: 'Off', detail: 'Wait for the download to finish'),
+  off(label: 'Off'),
 
   /// On an unmetered connection only.
-  wifiOnly(label: 'Wi-Fi only', detail: 'Stream on Wi-Fi, wait on mobile data'),
+  wifiOnly(label: 'Wi-Fi only'),
 
   /// Whatever the connection.
-  always(label: 'Always', detail: 'Stream on any connection');
+  always(label: 'Always');
 
-  const StreamPolicy({required this.label, required this.detail});
+  const StreamPolicy({required this.label});
 
-  /// Short name for a segmented button.
+  /// Short name for a segmented button, and the only text Settings
+  /// shows for it. The three names say what they do.
   final String label;
-
-  /// One line for the settings subtitle.
-  final String detail;
 
   /// Stored in preferences, so the name is part of the file format.
   static StreamPolicy fromName(String? name) => StreamPolicy.values.firstWhere(
