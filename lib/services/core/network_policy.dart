@@ -39,16 +39,41 @@ enum StreamPolicy {
       );
 }
 
+/// Which kind of connection is paying for a download.
+///
+/// Two, because there are only two answers the app can act on: bytes
+/// that come out of a monthly allowance, and bytes that do not. A
+/// download tier is kept per entry, so walking out of the house changes
+/// what the queue fetches rather than what it costs.
+enum DownloadNetwork {
+  wifi(label: 'On Wi-Fi'),
+  cellular(label: 'On mobile data');
+
+  const DownloadNetwork({required this.label});
+
+  /// Heading for this entry's row in Settings.
+  final String label;
+}
+
 /// Whether the connection in use is one to spend freely on.
 ///
-/// Only ever asked about streaming, and only ever consulted for
-/// [StreamPolicy.wifiOnly] -- so "unknown" resolves to *unmetered*
-/// rather than blocking a feature because a platform plugin had
-/// nothing to say.
+/// Asked two questions: whether a stream may run alongside a download
+/// (see [StreamPolicy]) and which download tier to fetch at (see
+/// [DownloadNetwork]). "Unknown" resolves to *unmetered* rather than
+/// blocking a feature because a platform plugin had nothing to say.
 class NetworkStatus extends ChangeNotifier {
   static const _tag = 'NetworkStatus';
 
   NetworkStatus();
+
+  /// Whether this platform has a connection that can be metered at all.
+  ///
+  /// The desktops do not: there is no cellular radio to fall back to, so
+  /// they are permanently [DownloadNetwork.wifi] and Settings offers
+  /// them one tier rather than two. Also what decides whether watching
+  /// the connection is worth doing — the Linux plugin talks to
+  /// NetworkManager, which is not always there.
+  static bool get hasCellular => Platform.isAndroid || Platform.isIOS;
 
   StreamSubscription<List<ConnectivityResult>>? _sub;
 
@@ -60,14 +85,17 @@ class NetworkStatus extends ChangeNotifier {
   bool _unmetered = true;
   bool get isUnmetered => _unmetered;
 
+  /// Which download tier the connection in use is asking for.
+  DownloadNetwork get downloadNetwork =>
+      _unmetered ? DownloadNetwork.wifi : DownloadNetwork.cellular;
+
   /// Begins watching. Failures are swallowed: a missing connectivity
   /// plugin should cost the Wi-Fi-only *distinction*, not streaming
   /// itself.
   Future<void> start() async {
     // Nothing on desktop is metered in any sense this app should act
-    // on, and the Linux plugin talks to NetworkManager, which is not
-    // always there.
-    if (!Platform.isAndroid && !Platform.isIOS) return;
+    // on. See [hasCellular].
+    if (!hasCellular) return;
     try {
       final connectivity = Connectivity();
       _apply(await connectivity.checkConnectivity());

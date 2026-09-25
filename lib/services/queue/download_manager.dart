@@ -206,6 +206,21 @@ class DownloadManager extends ChangeNotifier {
   /// Null means no, which is the safe answer before anything wires it.
   bool Function()? previewAllowed;
 
+  /// What the queue is currently fetching at.
+  ///
+  /// Pushed in by the owner through [applyDownloadChoice] rather than
+  /// read from settings here, for the same reason [previewAllowed] is a
+  /// callback: this is the user's tier for the connection in use, and
+  /// which connection that is is not the queue's business.
+  ///
+  /// Null until the owner first arms it, which it does before anything
+  /// can be fetched. [DownloadChoice.best] until then — what the app did
+  /// when there was one tier for every connection.
+  DownloadChoice? _choice;
+
+  /// The tier in force. Never null, so [_runOne] always has an answer.
+  DownloadChoice get downloadChoice => _choice ?? DownloadChoice.best;
+
   /// Called when an item's file lands, so the player can swap a stream
   /// it is part-way through for the real thing.
   ///
@@ -267,6 +282,11 @@ class DownloadManager extends ChangeNotifier {
     }
     await _reconcileWithDisk();
     _loaded = true;
+    // These rows were written under whatever tier was in force when the
+    // app was last closed, which is not necessarily the one it has just
+    // opened on. Nothing is running yet, so there is nothing to park —
+    // the switch alone is enough.
+    if (_repointWaiting(downloadChoice)) _scheduleSave();
     _notify();
     unawaited(_pump());
   }
@@ -461,7 +481,11 @@ class DownloadManager extends ChangeNotifier {
 
     final refetch =
         item.needsRefetchFor(mode) || _currentItemId == id || wasRetrying;
-    item.mode = mode;
+    item
+      ..mode = mode
+      // Chosen by hand for this row, so it stops following the tier the
+      // connection would otherwise set. See [QueueItem.modePinned].
+      ..modePinned = true;
     // Resolved against the streams the *old* mode asked for, so it is
     // the wrong media now — an audio preview for an item the user just
     // asked to see.
@@ -598,6 +622,111 @@ class DownloadManager extends ChangeNotifier {
     // next launch read back and started downloading again.
     _scheduleSave();
     await flush();
+  }
+
+  /// Brings the queue in line with [choice] — the download tier for the
+  /// connection now paying — after the connection moved, or after the
+  /// user changed what that connection is worth spending.
+  ///
+  /// The handover happens in that order, and the order is the point.
+  ///
+  /// **Park first.** The run in flight is pulling a format that was
+  /// chosen for a connection which is no longer the one being billed.
+  /// Every byte it drags in while the rest of this decides comes out of
+  /// the new allowance, so it stops before anything else happens and the
+  /// runner is held shut until the switch is done.
+  ///
+  /// **Then switch.** Everything still waiting takes the new mode. A
+  /// mode the user set on a row by hand does not — see
+  /// [QueueItem.modePinned]. A resolved stream goes with the old mode:
+  /// it names the wrong media now.
+  ///
+  /// **Then start again, unless the bytes still serve.** A file that has
+  /// landed is kept, whatever the new tier says: it is already paid for,
+  /// and re-fetching a complete download to honour a smaller setting is
+  /// the one thing this must never do. A part-finished one has nothing
+  /// to keep — yt-dlp takes its `.part` files with it when it is
+  /// cancelled, and the new tier asks for a different stream in any case
+  /// — so it goes back in the queue and starts from nothing.
+  Future<void> applyDownloadChoice(DownloadChoice choice) async {
+    final previous = _choice;
+    if (previous == choice) return;
+    _choice = choice;
+    // The arming call. Nothing has been fetched under an older tier, so
+    // there is nothing to park and nothing to throw away.
+    if (previous == null) return;
+    // The connection can answer before the queue file has been read —
+    // [NetworkStatus.start] is not awaited at boot. There is nothing in
+    // flight to park that early, and nothing to re-point: the new tier
+    // is recorded above and the first download reads it.
+    if (!_loaded) return;
+
+    DebugLogger.log(
+        _tag, 'download tier ${previous.name} -> ${choice.name}');
+
+    // Park. Held shut across the switch below rather than only for the
+    // cancel: [_pump] runs off the cancelled download's own tail, and
+    // letting it start the next item now would start it at the tier this
+    // is half-way through changing.
+    final wasPaused = _paused;
+    _paused = true;
+    final parked = _currentItemId;
+    if (parked != null) {
+      // Disowns the run being stopped. It can finish in the instant
+      // between the cancel being asked for and it landing, and the file
+      // it lands is the old tier's — written onto a row this is about to
+      // re-point at a different format, which is how a video file ends
+      // up labelled audio-only.
+      _epochs[parked] = _epochOf(parked) + 1;
+      _previewWork.remove(parked);
+      // Puts the item back in the queue, at progress 0.
+      await _cancelCurrent();
+    }
+
+    _repointWaiting(choice);
+
+    _notify();
+    // Written straight away rather than debounced, for the same reason
+    // [setMode] is: these rows now name a different format from the one
+    // the queue file on disk says they do.
+    await save();
+
+    if (!wasPaused) {
+      _paused = false;
+      unawaited(_pump());
+    }
+  }
+
+  /// Points everything the queue has yet to finish fetching at [choice].
+  /// Returns true when any row moved, so a caller can skip a needless
+  /// write.
+  ///
+  /// Deliberately not the parking half of [applyDownloadChoice]: this is
+  /// also what [load] runs, where nothing is in flight to park.
+  bool _repointWaiting(DownloadChoice choice) {
+    var moved = false;
+    for (final item in _items) {
+      // Already fetched, so already paid for.
+      if (item.state == ItemState.ready) continue;
+      if (item.modePinned || item.mode == choice.mode) continue;
+      item
+        ..mode = choice.mode
+        // Resolved against the streams the old mode asked for.
+        ..preview = null;
+      // A wait belonging to the old mode's download. Cancelled, and the
+      // item put back in the queue, or it would sit in
+      // [ItemState.retrying] with no timer left to move it on.
+      if (item.state == ItemState.retrying) {
+        _cancelRetry(item.id);
+        item
+          ..state = ItemState.queued
+          ..retries = 0
+          ..error = null
+          ..progress = 0;
+      }
+      moved = true;
+    }
+    return moved;
   }
 
   void setPaused(bool paused) {
@@ -810,8 +939,9 @@ class DownloadManager extends ChangeNotifier {
       directory: directory,
       mode: item.mode,
       // Read now rather than when the item was queued, so changing
-      // the setting affects everything still waiting.
-      quality: SettingsService.instance.downloadQuality,
+      // the setting — or walking off Wi-Fi — affects everything still
+      // waiting.
+      quality: downloadChoice.effectiveQuality,
       onProgress: (progress) {
         // A progress tick for a download that has since been cancelled
         // must not resurrect its row.
@@ -1015,6 +1145,9 @@ class DownloadManager extends ChangeNotifier {
   }
 
   Future<void> save() async {
+    // Nothing is owed before the file has been read, and writing the
+    // empty list that a queue in that state holds would delete it.
+    if (!_loaded) return;
     _dirty = false;
     try {
       final file = await StorageService.instance.queueFile();

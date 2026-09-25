@@ -132,6 +132,7 @@ class AppServices {
     settings.addListener(() {
       player.keepScreenOnForVideo = settings.keepScreenOnForVideo;
       player.autoPlayNext = settings.autoPlayNext;
+      services._applyDownloadChoice();
     });
 
     queue
@@ -143,6 +144,13 @@ class AppServices {
       // A download landing for the item being streamed is the moment to
       // swap to the real file.
       ..onReady = player.adoptDownloadedFile;
+
+    // Arms the queue with the tier for the connection it is starting on,
+    // before [queue.load] can fetch anything. Every later change —
+    // Wi-Fi dropping to mobile data, or the user moving either tier in
+    // Settings — comes through the same call.
+    services._applyDownloadChoice();
+    services.network.addListener(services._applyDownloadChoice);
 
     // Plays a newly added item once there is something to play it from,
     // by either route. See [_autoPlay].
@@ -203,6 +211,22 @@ class AppServices {
       DebugLogger.log('AppServices', 'nothing to restore for $id: $e');
     }
   }
+
+  /// How much to fetch right now: the user's tier for the connection in
+  /// use. Two questions folded into one, the same shape as
+  /// [canStreamNow] — what the user asked for, and what they are on.
+  DownloadChoice get downloadChoice =>
+      settings.downloadChoiceOn(network.downloadNetwork);
+
+  /// Mode for a link that arrives without one of its own, which is every
+  /// share: it is the tier for the connection it arrived on.
+  PlaybackMode get defaultMode => downloadChoice.mode;
+
+  /// Hands the current tier to the queue, which parks and re-points
+  /// whatever it is fetching if that tier has moved. See
+  /// [DownloadManager.applyDownloadChoice].
+  void _applyDownloadChoice() =>
+      unawaited(queue.applyDownloadChoice(downloadChoice));
 
   /// Whether an item may be streamed before its download finishes.
   ///
@@ -318,7 +342,7 @@ class AppServices {
           // A share carries no mode of its own, so it takes the default
           // the user set in Settings. Set before the auto-play below,
           // which resolves a stream for whichever mode this is.
-          item.mode = settings.defaultMode;
+          item.mode = defaultMode;
           shareFeedback.value = 'Queued: ${item.title}';
           _autoPlay(item);
         }
@@ -354,7 +378,7 @@ class AppServices {
     final result = await queue.add(url);
     final item = result.item;
     if (result.outcome == AddOutcome.added && item != null) {
-      item.mode = mode ?? settings.defaultMode;
+      item.mode = mode ?? defaultMode;
       // Typed, pasted or shared, it is the same request: this is the
       // thing the user wants to watch.
       _autoPlay(item);
@@ -372,7 +396,7 @@ class AppServices {
     PlaybackMode? mode,
   }) async {
     final result =
-        await queue.addAll(entries, mode: mode ?? settings.defaultMode);
+        await queue.addAll(entries, mode: mode ?? defaultMode);
     if (result.added.isNotEmpty) _autoPlay(result.added.first);
     return result;
   }
@@ -394,13 +418,14 @@ class AppServices {
 
     return queue.addAll(
       [for (final url in urls) PlaylistEntry(url: url, title: '')],
-      mode: settings.defaultMode,
+      mode: defaultMode,
       placement: placement,
     );
   }
 
   Future<void> dispose() async {
     queue.removeListener(_maybeStartPending);
+    network.removeListener(_applyDownloadChoice);
     network.dispose();
     ytdlp.dispose();
     await _shareIntake?.dispose();

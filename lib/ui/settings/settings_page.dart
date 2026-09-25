@@ -210,6 +210,48 @@ class _SettingsPageState extends State<SettingsPage> {
           'running and it will appear here.'
       : 'No Bluetooth audio devices are paired with this phone.';
 
+  /// The download tier for one connection.
+  ///
+  /// Full width under its heading rather than squeezed in as a trailing
+  /// control: four choices do not fit beside a label, and the
+  /// resolutions name themselves better than any icon can. Audio-only
+  /// belongs on this list and not in a control of its own — it is the
+  /// smallest option, and split out it was simply never found.
+  ///
+  /// The heading appears only where there is more than one connection to
+  /// tell apart. A desktop has no cellular radio, and "On Wi-Fi" over
+  /// the single control it does have reads like a setting that has been
+  /// cut in half.
+  List<Widget> _downloadTier(
+    DownloadNetwork network,
+    SettingsService settings,
+  ) =>
+      [
+        if (NetworkStatus.hasCellular)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(AppTheme.gutter, 4, 0, 6),
+            child: Text(
+              network.label,
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+              AppTheme.gutter, 0, AppTheme.gutter, 8),
+          child: SegmentedButton<DownloadChoice>(
+            showSelectedIcon: false,
+            style: _segmentedStyle,
+            segments: [
+              for (final choice in DownloadChoice.values)
+                ButtonSegment(value: choice, label: Text(choice.label)),
+            ],
+            selected: {settings.downloadChoiceOn(network)},
+            onSelectionChanged: (s) =>
+                settings.setDownloadChoice(network, s.first),
+          ),
+        ),
+      ];
+
   @override
   Widget build(BuildContext context) {
     final services = ServicesScope.of(context);
@@ -240,31 +282,20 @@ class _SettingsPageState extends State<SettingsPage> {
                 onCheck: _checkYtdlp,
               ),
             ),
-            const ListTile(title: Text('Download')),
-            // Full width under the title rather than squeezed in as a
-            // trailing control: four choices do not fit beside a label,
-            // and the resolution names them better than any icon can.
-            // Audio-only belongs on this list and not in a control of
-            // its own — it is the smallest option, and split out it was
-            // simply never found.
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                  AppTheme.gutter, 0, AppTheme.gutter, 8),
-              child: SegmentedButton<DownloadChoice>(
-                showSelectedIcon: false,
-                style: _segmentedStyle,
-                segments: [
-                  for (final choice in DownloadChoice.values)
-                    ButtonSegment(
-                      value: choice,
-                      label: Text(choice.label),
-                    ),
-                ],
-                selected: {settings.downloadChoice},
-                onSelectionChanged: (s) =>
-                    settings.setDownloadChoice(s.first),
-              ),
+            ListTile(
+              title: const Text('Download'),
+              subtitle: NetworkStatus.hasCellular
+                  ? const Text(
+                      'One answer per connection. Mobile data starts at '
+                      'sound only — a picture is roughly ten times the '
+                      'bytes — and either can be changed here.',
+                    )
+                  : null,
+              isThreeLine: NetworkStatus.hasCellular,
             ),
+            ..._downloadTier(DownloadNetwork.wifi, settings),
+            if (NetworkStatus.hasCellular)
+              ..._downloadTier(DownloadNetwork.cellular, settings),
             _SettingSwitch(
               value: settings.autoUpdateYtdlp,
               onChanged: settings.setAutoUpdateYtdlp,

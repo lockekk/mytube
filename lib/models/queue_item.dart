@@ -68,6 +68,16 @@ class QueueItem {
   String? videoId;
 
   PlaybackMode mode;
+
+  /// True once the user has set [mode] on this row by hand.
+  ///
+  /// The default mode follows the connection — sound only on mobile
+  /// data, the picture back on Wi-Fi — and that default is re-applied to
+  /// everything still waiting whenever the connection changes. Someone
+  /// who has answered the question for *this* item has answered it, so
+  /// this row stops following along.
+  bool modePinned;
+
   ItemState state;
 
   /// Absolute path of the finished media file. Null until [ItemState.ready].
@@ -133,6 +143,7 @@ class QueueItem {
     required this.addedAt,
     this.videoId,
     this.mode = PlaybackMode.video,
+    this.modePinned = false,
     this.state = ItemState.queued,
     this.filePath,
     this.audioOnlyFile = false,
@@ -219,6 +230,7 @@ class QueueItem {
         'title': title,
         'videoId': videoId,
         'mode': mode.name,
+        'modePinned': modePinned,
         // Neither an interrupted download nor a pending retry survives a
         // relaunch: the partial file is swept on startup and the retry
         // timer dies with the isolate, so both persist as queued.
@@ -247,6 +259,7 @@ class QueueItem {
           (m) => m.name == json['mode'],
           orElse: () => PlaybackMode.video,
         ),
+        modePinned: json['modePinned'] as bool? ?? false,
         state: ItemState.values.firstWhere(
           (s) => s.name == json['state'],
           orElse: () => ItemState.queued,

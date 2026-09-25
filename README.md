@@ -33,6 +33,16 @@ Runs on **Android**, **Linux** and **macOS**.
 - **Video or audio.** Every item has a mode. Video keeps the picture;
   audio downloads just the sound, which is roughly a tenth of the size
   and perfect for talks, podcasts and music.
+- **A download size per connection.** Settings → Downloader keeps one
+  answer for Wi-Fi and another for mobile data. Wi-Fi starts at **Best**;
+  mobile data starts at **Audio only**, so leaving the house does not
+  quietly spend your allowance on pictures you did not ask for. Walk off
+  Wi-Fi mid-download and MyTube parks the download, switches to the
+  mobile-data setting and starts that item again — a half-fetched video
+  stream is no use to an audio download. Anything already on disk is
+  kept: a finished file is paid for, and re-fetching it would cost more
+  than the setting saves. Set a mode on a row by hand and that row stops
+  following the connection.
 - **Play with the screen off.** In audio mode the screen can sleep and
   playback keeps going, with controls on the lock screen and in the
   notification shade. In video mode MyTube holds the screen awake so it

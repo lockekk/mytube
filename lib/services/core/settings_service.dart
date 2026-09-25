@@ -5,13 +5,16 @@ import '../../models/queue_item.dart';
 import '../ytdlp/ytdlp_backend.dart';
 import 'network_policy.dart';
 
-/// The single question the settings screen asks about downloads.
+/// How much of a video to fetch.
 ///
-/// Underneath there are two preferences — a picture quality and a
+/// Underneath there are two things being said — a picture quality and a
 /// playback mode — but that split is an implementation detail. To
 /// someone choosing, "audio only" is simply the smallest option on the
 /// same list, and offering it as a separate unlabelled control meant it
 /// went unfound.
+///
+/// One of these is kept per [DownloadNetwork]: the right answer on Wi-Fi
+/// and the right answer on a monthly allowance are rarely the same one.
 enum DownloadChoice {
   best(label: 'Best', quality: DownloadQuality.best),
   p720(label: '720p', quality: DownloadQuality.small),
@@ -31,7 +34,27 @@ enum DownloadChoice {
   /// True when this choice means sound alone.
   bool get isAudioOnly => quality == null;
 
-  /// Folds the two stored preferences back into the one choice shown.
+  /// How an item fetched under this choice is played.
+  PlaybackMode get mode =>
+      isAudioOnly ? PlaybackMode.audio : PlaybackMode.video;
+
+  /// The tier to hand the backend, which wants one whatever the mode.
+  ///
+  /// Audio-only names no quality — there is no picture for one to
+  /// describe — but the tiers order audio formats too, so something has
+  /// to be passed. Best: sound already runs at a tenth of what a picture
+  /// costs, and shaving a further few megabytes off it is not the saving
+  /// anyone picked "audio only" for.
+  DownloadQuality get effectiveQuality => quality ?? DownloadQuality.best;
+
+  /// Stored in preferences, so the name is part of the file format.
+  static DownloadChoice fromName(String? name) => values.firstWhere(
+        (c) => c.name == name,
+        orElse: () => DownloadChoice.best,
+      );
+
+  /// Folds the pair of preferences an older version kept into the one
+  /// choice this one stores. Read once, when those keys are retired.
   static DownloadChoice from(DownloadQuality quality, PlaybackMode mode) =>
       mode == PlaybackMode.audio
           ? DownloadChoice.audioOnly
@@ -47,6 +70,9 @@ class SettingsService extends ChangeNotifier {
   static final instance = SettingsService._();
 
   static const _kKeepScreenOn = 'keepScreenOnForVideo';
+  // Retired. Between them these two held the one download choice that
+  // applied to every connection; they are read once by [load] so a
+  // choice already made is not lost, and never written again.
   static const _kDefaultMode = 'defaultMode';
   static const _kSleepMinutes = 'sleepTimerMinutes';
   static const _kSleepPresets = 'sleepTimerPresets';
@@ -58,6 +84,9 @@ class SettingsService extends ChangeNotifier {
   static const _kSplitSideBySide = 'splitSideBySide2';
   static const _kResumeLast = 'resumeLastPlayed';
   static const _kDownloadQuality = 'downloadQuality';
+  // One download choice per connection. See [downloadChoiceOn].
+  static const _kDownloadWifi = 'downloadChoiceWifi';
+  static const _kDownloadCellular = 'downloadChoiceCellular';
   static const _kLastPlayedId = 'lastPlayedId';
   static const _kAutoPlayNext = 'autoPlayNext';
   static const _kAutoUpdateYtdlp = 'autoUpdateYtdlp';
@@ -76,13 +105,13 @@ class SettingsService extends ChangeNotifier {
   SharedPreferences? _prefs;
 
   bool _keepScreenOnForVideo = true;
-  PlaybackMode _defaultMode = PlaybackMode.video;
   int _sleepTimerMinutes = 30;
   List<int> _sleepTimerPresets = List.of(defaultSleepPresets);
   double? _splitStacked;
   double? _splitSideBySide;
   bool _resumeLastPlayed = true;
-  DownloadQuality _downloadQuality = DownloadQuality.best;
+  DownloadChoice _downloadWifi = DownloadChoice.best;
+  DownloadChoice _downloadCellular = DownloadChoice.audioOnly;
   String? _lastPlayedId;
   bool _autoPlayNext = true;
   bool _autoUpdateYtdlp = true;
@@ -96,9 +125,6 @@ class SettingsService extends ChangeNotifier {
 
   /// Hold the screen awake while a video is playing.
   bool get keepScreenOnForVideo => _keepScreenOnForVideo;
-
-  /// Mode applied to anything arriving from the share sheet.
-  PlaybackMode get defaultMode => _defaultMode;
 
   /// Last duration chosen in the sleep-timer sheet.
   int get sleepTimerMinutes => _sleepTimerMinutes;
@@ -130,13 +156,23 @@ class SettingsService extends ChangeNotifier {
   double? get splitStacked => _splitStacked;
   double? get splitSideBySide => _splitSideBySide;
 
-  /// How much to spend on a download: everything YouTube offers, or
-  /// a smaller file.
+  /// How much to spend on a download over [network]: everything YouTube
+  /// offers, or a smaller file, or no picture at all.
   ///
-  /// Best by default — the app exists to watch things offline, and
-  /// quietly handing someone a worse copy than they asked for is the
-  /// wrong default to pick on their behalf.
-  DownloadQuality get downloadQuality => _downloadQuality;
+  /// Wi-Fi defaults to Best — the app exists to watch things offline,
+  /// and quietly handing someone a worse copy than they asked for is the
+  /// wrong default to pick on their behalf when the bytes are free.
+  ///
+  /// Mobile data defaults to audio only. The same reasoning points the
+  /// other way there: a picture is roughly ten times the bytes of the
+  /// sound it carries, and spending somebody's allowance on it without
+  /// being asked is the one mistake here that costs real money. Anyone
+  /// who wants the picture on the move can say so, once.
+  DownloadChoice downloadChoiceOn(DownloadNetwork network) =>
+      switch (network) {
+        DownloadNetwork.wifi => _downloadWifi,
+        DownloadNetwork.cellular => _downloadCellular,
+      };
 
   /// Reopen on whatever was playing last, at the position it reached.
   ///
@@ -251,17 +287,12 @@ class SettingsService extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     _prefs = prefs;
     _keepScreenOnForVideo = prefs.getBool(_kKeepScreenOn) ?? true;
-    _defaultMode = PlaybackMode.values.firstWhere(
-      (m) => m.name == prefs.getString(_kDefaultMode),
-      orElse: () => PlaybackMode.video,
-    );
+    _readDownloadChoices(prefs);
     _sleepTimerMinutes = prefs.getInt(_kSleepMinutes) ?? 30;
     _sleepTimerPresets = _readPresets(prefs);
     _splitStacked = _readSplit(prefs, _kSplitStacked);
     _splitSideBySide = _readSplit(prefs, _kSplitSideBySide);
     _resumeLastPlayed = prefs.getBool(_kResumeLast) ?? true;
-    _downloadQuality =
-        DownloadQuality.fromName(prefs.getString(_kDownloadQuality));
     _lastPlayedId = prefs.getString(_kLastPlayedId);
     _autoPlayNext = prefs.getBool(_kAutoPlayNext) ?? true;
     _autoUpdateYtdlp = prefs.getBool(_kAutoUpdateYtdlp) ?? true;
@@ -284,12 +315,6 @@ class SettingsService extends ChangeNotifier {
     _keepScreenOnForVideo = value;
     notifyListeners();
     await _prefs?.setBool(_kKeepScreenOn, value);
-  }
-
-  Future<void> setDefaultMode(PlaybackMode mode) async {
-    _defaultMode = mode;
-    notifyListeners();
-    await _prefs?.setString(_kDefaultMode, mode.name);
   }
 
   Future<void> setSleepTimerMinutes(int minutes) async {
@@ -315,30 +340,53 @@ class SettingsService extends ChangeNotifier {
     await _writePresets();
   }
 
-  /// What the download list is set to, as one value.
-  DownloadChoice get downloadChoice =>
-      DownloadChoice.from(_downloadQuality, _defaultMode);
-
-  /// Applies to links added from here on. Anything already queued keeps
-  /// the mode it was added with, and anything already on disk keeps the
-  /// quality it was fetched at.
+  /// Sets what [network] is worth spending on a download.
   ///
-  /// Picking a picture quality also turns audio-only back off, which is
-  /// the whole point of their being one list: the two cannot disagree.
-  Future<void> setDownloadChoice(DownloadChoice choice) async {
-    await setDefaultMode(
-      choice.isAudioOnly ? PlaybackMode.audio : PlaybackMode.video,
-    );
-    final quality = choice.quality;
-    if (quality != null) await setDownloadQuality(quality);
+  /// Applies to everything the queue has not finished fetching, not just
+  /// to links added from here on — the queue re-reads this whenever it
+  /// changes. Anything already on disk keeps what it was fetched at: a
+  /// complete file is paid for, and re-fetching it to honour a smaller
+  /// setting would spend more than the setting ever saves.
+  Future<void> setDownloadChoice(
+    DownloadNetwork network,
+    DownloadChoice choice,
+  ) async {
+    if (downloadChoiceOn(network) == choice) return;
+    switch (network) {
+      case DownloadNetwork.wifi:
+        _downloadWifi = choice;
+      case DownloadNetwork.cellular:
+        _downloadCellular = choice;
+    }
+    notifyListeners();
+    await _prefs?.setString(_downloadKey(network), choice.name);
   }
 
-  /// Applies to downloads that have not started yet. Anything already
-  /// on disk keeps whatever it was fetched at.
-  Future<void> setDownloadQuality(DownloadQuality value) async {
-    _downloadQuality = value;
-    notifyListeners();
-    await _prefs?.setString(_kDownloadQuality, value.name);
+  static String _downloadKey(DownloadNetwork network) => switch (network) {
+        DownloadNetwork.wifi => _kDownloadWifi,
+        DownloadNetwork.cellular => _kDownloadCellular,
+      };
+
+  /// Reads both tiers, retiring the single pre-split choice on the way.
+  ///
+  /// That choice was made on whatever connection the person happened to
+  /// be on, but it is Wi-Fi it should survive as: it is the entry that
+  /// used to apply everywhere, and inheriting "Best" onto mobile data
+  /// would hand an unasked-for bill to exactly the people this split
+  /// exists to protect. Mobile data starts at its own default instead.
+  void _readDownloadChoices(SharedPreferences prefs) {
+    _downloadWifi = prefs.containsKey(_kDownloadWifi)
+        ? DownloadChoice.fromName(prefs.getString(_kDownloadWifi))
+        : DownloadChoice.from(
+            DownloadQuality.fromName(prefs.getString(_kDownloadQuality)),
+            PlaybackMode.values.firstWhere(
+              (m) => m.name == prefs.getString(_kDefaultMode),
+              orElse: () => PlaybackMode.video,
+            ),
+          );
+    _downloadCellular = prefs.containsKey(_kDownloadCellular)
+        ? DownloadChoice.fromName(prefs.getString(_kDownloadCellular))
+        : DownloadChoice.audioOnly;
   }
 
   Future<void> setResumeLastPlayed(bool value) async {
