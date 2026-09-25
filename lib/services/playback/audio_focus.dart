@@ -32,6 +32,14 @@ class AudioFocus {
 
   /// Something short — a navigation prompt, a notification — wants to be
   /// heard over us. True drops the volume, false puts it back.
+  ///
+  /// Called with false from every way out of an interruption, not only
+  /// from a duck that ended cleanly. Android sends the end of a duck as
+  /// a `gain` event, and there are ordinary paths where that event never
+  /// arrives: the focus is lost outright while ducked, or this app hands
+  /// it back. Leaving those to chance is what left the app permanently
+  /// quiet. Implementations must tolerate being told to unduck when
+  /// they are not ducked.
   final void Function(bool quiet) onDuck;
 
   AudioSession? _session;
@@ -60,6 +68,10 @@ class AudioFocus {
   /// play button that silently does nothing is worse than a moment of
   /// two apps overlapping.
   Future<bool> take() async {
+    // Before the early return, not after: the focus can already be ours
+    // while the volume is still down, which is exactly the state a duck
+    // that lost its end event leaves behind.
+    onDuck(false);
     if (_held) return true;
     try {
       final session = await _open();
@@ -78,6 +90,11 @@ class AudioFocus {
   /// holding it across a pause is what lets the notification's play
   /// button pick straight up again.
   Future<void> release() async {
+    // Unconditional, and before the early return. Giving the focus back
+    // is the clearest case of a duck that will never be ended by the
+    // system: nothing is going to send a gain event to an app that no
+    // longer holds anything.
+    onDuck(false);
     if (!_held) return;
     _held = false;
     _owedResume = false;
@@ -95,11 +112,15 @@ class AudioFocus {
           onDuck(true);
         case AudioInterruptionType.pause:
           // Transient: the focus comes back, and so should playback.
+          // Any duck in force is over — this supersedes it, and its own
+          // end event is not coming.
+          onDuck(false);
           _owedResume = true;
           unawaited(onPause());
         case AudioInterruptionType.unknown:
           // Someone took the focus for good. Nothing will hand it back,
           // so the next play has to ask for it again.
+          onDuck(false);
           _held = false;
           _owedResume = false;
           unawaited(onPause());

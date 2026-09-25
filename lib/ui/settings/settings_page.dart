@@ -239,6 +239,14 @@ class _SettingsPageState extends State<SettingsPage> {
               onChanged: settings.setResumeLastPlayed,
               title: 'Remember playback position',
             ),
+            _SettingSwitch(
+              value: settings.normalizeLoudness,
+              onChanged: settings.setNormalizeLoudness,
+              title: 'Match YouTube\u2019s volume',
+              subtitle: 'YouTube evens out how loud videos are and serves '
+                  'the original file anyway, so quiet ones play well below '
+                  'the site unless this does the same.',
+            ),
 
             const _SectionHeader('Appearance'),
             const ListTile(title: Text('Theme')),

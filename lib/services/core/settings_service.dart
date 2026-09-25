@@ -65,6 +65,7 @@ class SettingsService extends ChangeNotifier {
   static const _kDarkOnSleepTimer = 'darkOnSleepTimer';
   static const _kStreamWhileDownloading = 'streamWhileDownloading';
   static const _kAutoPlayOnAdd = 'autoPlayOnAdd';
+  static const _kNormalizeLoudness = 'normalizeLoudness';
 
   SharedPreferences? _prefs;
 
@@ -83,6 +84,7 @@ class SettingsService extends ChangeNotifier {
   bool _darkOnSleepTimer = true;
   StreamPolicy _streamWhileDownloading = StreamPolicy.wifiOnly;
   bool _autoPlayOnAdd = true;
+  bool _normalizeLoudness = true;
 
   /// Hold the screen awake while a video is playing.
   bool get keepScreenOnForVideo => _keepScreenOnForVideo;
@@ -182,6 +184,15 @@ class SettingsService extends ChangeNotifier {
   /// one item rather than about a new one arriving.
   bool get autoPlayOnAdd => _autoPlayOnAdd;
 
+  /// Play everything at the level YouTube would play it at.
+  ///
+  /// On by default, because off is not a neutral choice: YouTube
+  /// normalizes for every one of its own clients, so an app that does
+  /// not is the one behaving unexpectedly. Someone who wants the file
+  /// exactly as it was uploaded — to check a master, or because they
+  /// would rather ride the volume key themselves — can say so here.
+  bool get normalizeLoudness => _normalizeLoudness;
+
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     _prefs = prefs;
@@ -204,6 +215,7 @@ class SettingsService extends ChangeNotifier {
     _streamWhileDownloading =
         StreamPolicy.fromName(prefs.getString(_kStreamWhileDownloading));
     _autoPlayOnAdd = prefs.getBool(_kAutoPlayOnAdd) ?? true;
+    _normalizeLoudness = prefs.getBool(_kNormalizeLoudness) ?? true;
     _themeMode = ThemeMode.values.firstWhere(
       (m) => m.name == prefs.getString(_kThemeMode),
       orElse: () => ThemeMode.system,
@@ -392,6 +404,16 @@ class SettingsService extends ChangeNotifier {
     _autoPlayOnAdd = value;
     notifyListeners();
     await _prefs?.setBool(_kAutoPlayOnAdd, value);
+  }
+
+  /// Applies from the next item opened. Nothing already playing is
+  /// re-opened to apply it: mpv resolves the gain as it loads a file,
+  /// so changing it mid-playback would mean a reload and a gap.
+  Future<void> setNormalizeLoudness(bool value) async {
+    if (_normalizeLoudness == value) return;
+    _normalizeLoudness = value;
+    notifyListeners();
+    await _prefs?.setBool(_kNormalizeLoudness, value);
   }
 
   Future<void> setAutoUpdateYtdlp(bool value) async {

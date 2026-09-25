@@ -81,6 +81,15 @@ class QueueItem {
   int? durationSeconds;
   int? fileSizeBytes;
 
+  /// Gain in dB that brings this item to the loudness YouTube plays it
+  /// at, or null when it has not been worked out yet.
+  ///
+  /// Persisted, unlike [preview]: it describes the media rather than a
+  /// signed URL, so it does not go stale, and re-deriving it on every
+  /// launch would mean either a network call or an ffmpeg pass per item.
+  /// See [Loudness].
+  double? loudnessGainDb;
+
   /// 0..1 while downloading; not meaningful in other states.
   double progress;
 
@@ -130,6 +139,7 @@ class QueueItem {
     this.durationSeconds,
     this.fileSizeBytes,
     this.progress = 0,
+    this.loudnessGainDb,
     this.error,
     this.upgradeSuggested = false,
     this.positionSeconds = 0,
@@ -220,6 +230,7 @@ class QueueItem {
         'audioOnlyFile': audioOnlyFile,
         'durationSeconds': durationSeconds,
         'fileSizeBytes': fileSizeBytes,
+        'loudnessGainDb': loudnessGainDb,
         'error': error,
         'upgradeSuggested': upgradeSuggested,
         'addedAt': addedAt.toIso8601String(),
@@ -244,6 +255,7 @@ class QueueItem {
         audioOnlyFile: json['audioOnlyFile'] as bool? ?? false,
         durationSeconds: json['durationSeconds'] as int?,
         fileSizeBytes: json['fileSizeBytes'] as int?,
+        loudnessGainDb: (json['loudnessGainDb'] as num?)?.toDouble(),
         error: json['error'] as String?,
         upgradeSuggested: json['upgradeSuggested'] as bool? ?? false,
         addedAt: DateTime.tryParse(json['addedAt'] as String? ?? '') ??

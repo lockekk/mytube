@@ -8,6 +8,8 @@ import 'package:http/http.dart' as http;
 import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
 import '../core/settings_service.dart';
+import '../playback/loudness.dart';
+import '../ytdlp/desktop_tools.dart';
 import '../storage/storage_service.dart';
 import '../ytdlp/youtube_url.dart';
 import '../ytdlp/ytdlp_backend.dart';
@@ -684,6 +686,9 @@ class DownloadManager extends ChangeNotifier {
         // when the stream works, and when it does not the file is
         // adopted anyway, which is exactly the old behaviour.
         unawaited(_warnIfUnreachable(item, source));
+        // The gain matters most here, not after the download: a preview
+        // is the copy the user actually hears first.
+        unawaited(ensureLoudness(item.id));
         _notify();
         return;
       } on YtdlpException catch (e) {
@@ -844,6 +849,10 @@ class DownloadManager extends ChangeNotifier {
         ..preview = null
         ..error = null;
       DebugLogger.log(_tag, 'file ready at ${_sinceStart(item.id)}: ${item.title}');
+      // Now that there is a file, a measurement is possible for anything
+      // YouTube would not answer for. Cheap and skipped outright when
+      // the gain is already known, which it usually is by this point.
+      unawaited(ensureLoudness(item.id));
       // Before the notify below, so a player part-way through the
       // stream swaps to the file in the same frame the row turns ready.
       // Not awaited here: the row should turn ready now, not when the
@@ -913,6 +922,68 @@ class DownloadManager extends ChangeNotifier {
   String _sinceStart(String id) {
     final clock = _raceClocks[id];
     return clock == null ? '?' : '${clock.elapsedMilliseconds}ms';
+  }
+
+  /// In-flight loudness lookups, so two callers asking about one item
+  /// share the answer rather than each paying for it.
+  final _loudnessWork = <String, Future<void>>{};
+
+  /// Works out how far [id] sits from the level YouTube plays it at, and
+  /// remembers it on the item.
+  ///
+  /// Called twice for a typical item — once when its stream resolves and
+  /// once when its file lands — and does the work at most once: the
+  /// second call finds the answer already there and returns.
+  ///
+  /// Silent on failure. An item with no gain plays the way the whole app
+  /// played before this existed, which is a worse outcome than getting
+  /// it right and a much better one than refusing to play.
+  Future<void> ensureLoudness(String id) {
+    final existing = _loudnessWork[id];
+    if (existing != null) return existing;
+
+    final item = byId(id);
+    if (item == null || item.loudnessGainDb != null) return Future.value();
+    // Checked here rather than at playback so that turning the setting
+    // on does not then need a network round trip before the next item
+    // can start. The cost of resolving one is a single request.
+    if (!SettingsService.instance.normalizeLoudness) return Future.value();
+
+    late final Future<void> work;
+    work = _resolveLoudness(item).whenComplete(() {
+      if (identical(_loudnessWork[id], work)) _loudnessWork.remove(id);
+    });
+    _loudnessWork[id] = work;
+    return work;
+  }
+
+  Future<void> _resolveLoudness(QueueItem item) async {
+    final epoch = _epochOf(item.id);
+    // YouTube's own figure first: it needs no media, so it is available
+    // while the file is still downloading, and it is what the site
+    // itself would have applied.
+    var gain = item.videoId == null
+        ? null
+        : await Loudness.forVideoId(item.videoId!);
+    if (gain == null) {
+      // Anywhere else, and any YouTube video the endpoint would not
+      // answer for. Needs the finished file and an ffmpeg to read it,
+      // so it is desktop-only and only once the download has landed.
+      final path = item.filePath;
+      if (path != null) {
+        await DesktopTools.instance.resolve();
+        gain = await Loudness.measureFile(
+            path, DesktopTools.instance.ffmpegPath);
+      }
+    }
+    if (gain == null) return;
+    // A restart between the request going out and the answer coming
+    // back leaves a different item under this id; the number describes
+    // the media, not the attempt, but the item may be gone entirely.
+    if (byId(item.id) == null || _epochOf(item.id) != epoch) return;
+    item.loudnessGainDb = gain;
+    _notify();
+    _scheduleSave();
   }
 
   /// Writes are debounced because progress ticks arrive several times a

@@ -8,8 +8,10 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
+import '../core/settings_service.dart';
 import '../queue/download_manager.dart';
 import 'audio_focus.dart';
+import 'loudness.dart';
 
 /// Playback for the queue: one media_kit [Player] shared by every item,
 /// on every platform.
@@ -48,14 +50,40 @@ class PlayerService extends ChangeNotifier {
   late final AudioFocus _focus = AudioFocus(
     onPause: _pauseForInterruption,
     onResume: _resumeAfterInterruption,
-    onDuck: (quiet) => unawaited(
-      // 30% is the usual duck: still audible under a navigation prompt,
-      // quiet enough to hear the prompt over it.
-      player.setVolume(quiet ? 30 : 100).catchError(
-        (Object e) => DebugLogger.log(_tag, 'could not duck: $e'),
-      ),
-    ),
+    onDuck: _duck,
   );
+
+  /// True while a duck is in force, so the restore can be made
+  /// idempotent and can be driven from more than one place.
+  bool _ducked = false;
+
+  /// mpv's volume, full and ducked.
+  ///
+  /// 68, not 30. mpv's `volume` property is cubic — the gain it applies
+  /// is `(volume / 100)³` — so the 30 this used to pass was not the 70%
+  /// cut it reads as but a 31 dB one, which is inaudible rather than
+  /// quiet. 68 cubes to 0.31, the ~10 dB duck actually wanted: still
+  /// there underneath a navigation prompt, well out of its way.
+  static const _fullVolume = 100.0;
+  static const _duckedVolume = 68.0;
+
+  /// Drops under an interruption, or comes back after one.
+  ///
+  /// Safe to call when nothing has changed, which is what lets every
+  /// path out of an interruption call it rather than only the one that
+  /// is supposed to: a duck whose matching end never arrives — because
+  /// the focus was lost outright, or handed back — would otherwise
+  /// leave the app quiet for the rest of its life, with nothing in the
+  /// UI to explain it and nothing short of a restart to clear it.
+  void _duck(bool quiet) {
+    if (_ducked == quiet) return;
+    _ducked = quiet;
+    unawaited(
+      player.setVolume(quiet ? _duckedVolume : _fullVolume).catchError(
+            (Object e) => DebugLogger.log(_tag, 'could not duck: $e'),
+          ),
+    );
+  }
 
   /// Runs from a swap until playback visibly resumes, so the log can
   /// say how long the screen was black. Null when no swap is pending.
@@ -383,6 +411,10 @@ class PlayerService extends ChangeNotifier {
 
     _opening = true;
     try {
+      // Before the open, not after: mpv resolves the gain as it loads a
+      // file, so a value set afterwards would not reach the one just
+      // opened. See [_applyLoudness].
+      await _applyLoudness(item);
       // Opened *at* the resume point rather than seeked to it afterwards.
       // A seek issued straight after open() is dropped on the floor --
       // mpv has not finished loading the file and has nowhere to seek in
@@ -440,6 +472,42 @@ class PlayerService extends ChangeNotifier {
   /// to take over the moment the download lands — so a stream that
   /// silently fails costs the user nothing beyond the wait they would
   /// have had without this feature at all.
+  /// Tells mpv how far [item] sits from the level YouTube plays it at.
+  ///
+  /// Uses mpv's replaygain machinery rather than its `volume`: volume is
+  /// the duck's, it is cubic and awkward to express a decibel figure in,
+  /// and it would be wiped by the next duck. `replaygain-fallback` is
+  /// exactly this — a gain in dB for a file carrying no gain tags of its
+  /// own, which is every file here — and it is applied per file, on top
+  /// of the volume rather than instead of it.
+  ///
+  /// Always sets both properties, including the zero. They persist on
+  /// the player between files, so an item with no gain has to actively
+  /// clear the last one rather than silently inherit it.
+  Future<void> _applyLoudness(QueueItem item) async {
+    final native = player.platform;
+    if (native is! NativePlayer) return;
+    final gain = SettingsService.instance.normalizeLoudness
+        ? item.loudnessGainDb ?? 0
+        : 0;
+    try {
+      await native.setProperty('replaygain', 'track');
+      await native.setProperty(
+          'replaygain-fallback', gain.toStringAsFixed(2));
+      if (gain != 0) {
+        DebugLogger.log(_tag,
+            'playing ${item.title} at ${gain > 0 ? '+' : ''}'
+            '${gain.toStringAsFixed(1)}dB '
+            '(youtube plays it at ${Loudness.targetLufs.toInt()} LUFS)');
+      }
+    } catch (e) {
+      // Not fatal, and not worth refusing to play over: the item plays
+      // at the level it was uploaded at, which is what every item did
+      // before this existed.
+      DebugLogger.log(_tag, 'could not set the loudness gain: $e');
+    }
+  }
+
   /// Attaches [url] to the open media as its sound.
   ///
   /// mpv's `audio-add` command rather than its `audio-files` property:
@@ -527,6 +595,10 @@ class PlayerService extends ChangeNotifier {
       // reasons.
       await player.stop();
       stopped = clock.elapsedMilliseconds;
+      // The file is a different media, so it needs the gain set again
+      // before it loads — and by now the item may have one it did not
+      // have when the stream was opened.
+      await _applyLoudness(item);
       await player.open(Media(path, start: at), play: false);
       opened = clock.elapsedMilliseconds;
       // The item only learns it is audio-only when the download lands,
