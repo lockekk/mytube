@@ -62,18 +62,17 @@ class AppServices {
       onPause: () => unawaited(queue.flush()),
       onDetach: () => unawaited(queue.flush()),
       // hide/show, not inactive/resume: these are the activity actually
-      // stopping and starting, which is when Android takes the video
-      // surface away. `inactive` also fires for a pulled-down
-      // notification shade, and dropping the picture for that would be
-      // a flicker with nothing behind it.
+      // stopping and starting. `inactive` also fires for a pulled-down
+      // notification shade, and treating that as leaving the screen
+      // would let the screen lock go out from under a video the user is
+      // still watching.
       onHide: () => unawaited(player.setForeground(false)),
       onShow: () => unawaited(player.setForeground(true)),
-      // Belt and braces. onShow is the transition that should bring the
-      // picture back, but the framework walks a state machine to work
-      // these out and a jump in what the platform reports can skip one.
-      // setForeground re-applies the video track whether or not the flag
-      // moved, so arriving here a second time costs nothing and a
-      // missed onShow no longer strands the player with no video.
+      // Belt and braces. onShow is the transition that should report
+      // the app back on screen, but the framework walks a state machine
+      // to work these out and a jump in what the platform reports can
+      // skip one. setForeground returns at once when the flag has not
+      // moved, so arriving here a second time costs nothing.
       onResume: () => unawaited(player.setForeground(true)),
     );
   }

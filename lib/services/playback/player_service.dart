@@ -175,12 +175,17 @@ class PlayerService extends ChangeNotifier {
   /// User preference: hold the screen awake while a video plays.
   bool keepScreenOnForVideo = true;
 
-  /// False once the app has left the screen.
+  /// False once the app has left the screen. Only the wakelock reads it.
   ///
-  /// Android tears down the video surface when that happens and mpv
-  /// stops with it, which is why a video used to fall silent the moment
-  /// the screen did while audio-only carried on. The video track is
-  /// detached before that can happen; see [setForeground].
+  /// It used to decide the video track as well — detached on the way
+  /// out, reattached on the way back — on the theory that Android
+  /// taking the video surface would otherwise stop mpv with it. That
+  /// was a misreading: what stopped playback was media_kit's `Video`
+  /// widget, which pauses the player on its own when the app
+  /// backgrounds unless told not to, and it is now told not to. The
+  /// track switch was never what kept the sound alive; it was only what
+  /// made every trip to another app cost a second of silence. See
+  /// [_applyVideoTrack].
   bool _foreground = true;
 
   /// User preference: roll on to the next ready item when one finishes.
@@ -442,6 +447,11 @@ class PlayerService extends ChangeNotifier {
     final resumeAt = resume && start > 2 ? Duration(seconds: start) : null;
 
     _opening = true;
+    // A fresh media is a fresh track selection, whatever the last one
+    // was. Forgetting it here is what stops [_applyVideoTrack] skipping
+    // the one call that has to happen: the open below is already a
+    // restart, so there is no playback for it to interrupt.
+    _videoTrackOn = null;
     try {
       // Before the open, not after: mpv resolves the gain as it loads a
       // file, so a value set afterwards would not reach the one just
@@ -612,6 +622,9 @@ class PlayerService extends ChangeNotifier {
     DebugLogger.log(_tag, 'swapping to the file at ${at.inSeconds}s');
 
     _opening = true;
+    // As in [playItem]: the file about to be opened carries its own
+    // tracks, so what the stream was told means nothing to it.
+    _videoTrackOn = null;
     _swapFrom = at;
     _swapClock = Stopwatch()..start();
     final clock = _swapClock!;
@@ -680,27 +693,27 @@ class PlayerService extends ChangeNotifier {
 
   /// Tells the player whether the app is on screen.
   ///
-  /// Leaving the screen drops the video track, which is what keeps
-  /// playback alive: nobody is looking at the picture, and the decoder
-  /// it was costing is exactly the thing that should stop. Coming back
-  /// puts it straight. The user's own choice of video or audio is never
-  /// touched — [_videoVisible] still holds that.
+  /// Deliberately does not touch the video track. Leaving the screen
+  /// used to drop it and coming back used to put it back, to save the
+  /// decoder while nobody was looking; the saving was real but it was
+  /// bought at a price nobody had measured. mpv treats selecting a
+  /// video track as a restart of playback, so every glance at another
+  /// app cost over a second of silence on the way back. The picture is
+  /// now decoded for as long as the item is a video item, and the way
+  /// to stop that decoder is the audio-only button — a choice the user
+  /// makes, at a moment they expect something to happen.
   Future<void> setForeground(bool value) async {
-    final changed = _foreground != value;
+    if (_foreground == value) return;
     final wasPlaying = _playing;
     _foreground = value;
-
-    // Re-applied even when the flag has not moved. This is the one place
-    // that can put the video track back if it ever drifted out of step
-    // with the surface the UI is drawing, and coming back to the screen
-    // is exactly when the user would notice that it had.
-    await _applyVideoTrack();
-    if (!changed) return;
-
     _applyWakelock();
-    // The surface can go before this runs, taking playback with it, so
-    // put it back. Only when it was actually playing — a deliberate
-    // pause before the screen went off must stay paused.
+    // A safety net rather than the fix it used to be: nothing seen on a
+    // Pixel 9 stops mpv when the activity does, now that the `Video`
+    // widget has been told to leave playback alone. It stays because
+    // background audio is the app's whole job and a spare play() costs
+    // nothing — mpv is already unpaused, so the write changes nothing.
+    // Only when it was actually playing: a deliberate pause before the
+    // screen went off must stay paused.
     if (!value && wasPlaying) {
       try {
         await play();
@@ -722,17 +735,32 @@ class PlayerService extends ChangeNotifier {
   /// [setVideoVisible] sees the mode it already has and returns.
   Future<void>? _trackWork;
 
-  /// Brings the decoded video track into line with what should be on
-  /// screen. Safe to call when nothing has changed.
+  /// Whether the player was last told to decode the picture, or null
+  /// when nothing has been opened since it was last asked.
+  ///
+  /// The guard this gives is not tidiness. Selecting a video track is
+  /// not a cheap property write to mpv: it re-opens the decoder, seeks
+  /// the demuxer back to where playback is, and then holds the *audio*
+  /// back until the picture has caught up. On a phone that is upwards
+  /// of a second with no sound coming out — which is why the one caller
+  /// that used to fire on every hide and show was so audible. Sending a
+  /// track the player already has is free; sending it again is not.
+  bool? _videoTrackOn;
+
+  /// Brings the decoded video track into line with what the user asked
+  /// for. Safe to call when nothing has changed.
   Future<void> _applyVideoTrack() {
     // The wanted state is read when the work runs, not when it is
     // queued, so whichever call is last to be scheduled decides — and
     // the earlier ones cannot overwrite it on their way out.
     final work = (_trackWork ?? Future<void>.value()).then((_) async {
+      final want = videoVisible;
+      if (_videoTrackOn == want) return;
       try {
         await player.setVideoTrack(
-          videoVisible && _foreground ? VideoTrack.auto() : VideoTrack.no(),
+          want ? VideoTrack.auto() : VideoTrack.no(),
         );
+        _videoTrackOn = want;
       } catch (e) {
         DebugLogger.log(_tag, 'could not switch video track: $e');
       }
@@ -891,6 +919,7 @@ class PlayerService extends ChangeNotifier {
     _source = _Source.none;
     _cancelStreamWatchdog();
     _videoVisible = true;
+    _videoTrackOn = null;
     // Nothing is loaded, so there is no shape to hold on to. Letting go
     // here is what keeps the sticky width and height above from
     // outliving the player they describe.
@@ -1026,6 +1055,7 @@ class PlayerService extends ChangeNotifier {
     _current = null;
     _source = _Source.none;
     _cancelStreamWatchdog();
+    _videoTrackOn = null;
     onCurrentChanged?.call(null);
     await player.stop();
     await _focus.release();

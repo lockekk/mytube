@@ -324,6 +324,18 @@ class _VideoSurfaceState extends State<_VideoSurface> {
     final video = Video(
       controller: widget.services.player.videoController,
       controls: NoVideoControls,
+      // media_kit's own default is true, and it means this widget
+      // quietly pauses the player whenever the app leaves the screen —
+      // which is the one thing this app must never do. Playing on in
+      // the background is the whole point of the media session and the
+      // foreground service behind it.
+      //
+      // It was not silent, either: [PlayerService.setForeground] played
+      // again straight afterwards, so every trip to another app went
+      // pause-then-play within a tenth of a second, with the audio
+      // output torn down and rebuilt in between. That is audible.
+      // Leaving playback alone here is what makes it stop.
+      pauseUponEnteringBackgroundMode: false,
     );
 
     return LayoutBuilder(
