@@ -4,67 +4,131 @@ Share a video from YouTube, and MyTube downloads it and plays it back
 offline — with the screen off if you want, and a sleep timer so it stops
 on its own.
 
-Runs on **Android**, **Linux** and **macOS**.
+Runs on **Android**, **Linux** and **macOS**. Free, no account, no ads,
+no tracking. Not on any app store.
+
+<!--
+Screenshots go here once there are some. Two or three: the queue with a
+download running, the player, and the QR hand-off. A README for a phone
+app that shows no phone is a hard sell.
+-->
+
+## Get it
+
+All downloads are on the
+**[releases page](https://github.com/lockekk/mytube/releases/latest)**.
+
+### Android
+
+Download the `.apk` and open it. Android will ask you to allow
+installing from outside the Play Store — that permission is granted to
+the app you downloaded with, usually your browser.
+
+Play Protect may then warn you about an app from an unknown developer.
+That warning is about MyTube not being on the Play Store, not about
+anything it found. Choose **Install anyway**.
+
+Needs **Android 7.0 or newer**, on an **arm64** phone — virtually
+everything sold since about 2017. If the install fails with *"app not
+installed"* on an older or very cheap phone, a 32-bit CPU is the likely
+reason, and there is no build for it.
+
+MyTube is not on a store, so it does not update itself. Download a newer
+APK and install it over the top; your queue and downloads are kept. If
+you would like to be told when there is one,
+[Obtainium](https://github.com/ImranR98/Obtainium) watches this releases
+page for you.
+
+**Checking what you downloaded.** Every release publishes a
+`SHA256SUMS.txt`. Each APK is also signed with the same key every time,
+so you can confirm a new one came from the same place as the last:
+
+```bash
+sha256sum -c SHA256SUMS.txt
+apksigner verify --print-certs MyTube_*.apk
+```
+
+The signing certificate should read `CN=MyTube`, with this fingerprint:
+
+```
+SHA256: 57:8A:90:E9:3F:1B:3D:25:B2:5C:14:F0:71:26:F3:F4:
+        42:4B:71:A0:38:9D:89:7A:B2:B2:CF:1F:B4:3F:71:68
+```
+
+### Linux
+
+Two builds, both x64:
+
+- **`.AppImage`** — runs anywhere. `chmod +x` it and run it.
+- **`.deb`** — for Debian and Ubuntu. `sudo apt install ./MyTube_*.deb`
+
+### macOS
+
+Apple silicon only. Download the `.dmg`, open it, and drag MyTube to
+Applications.
+
+The app is **not signed with an Apple developer certificate**, so macOS
+will refuse to open it the first time. This is expected, and it is a
+one-time step:
+
+1. Open MyTube from Applications. macOS blocks it.
+2. Go to **System Settings → Privacy & Security**, scroll down, and
+   click **Open Anyway** next to the message about MyTube.
+3. Open it again and confirm.
+
+On older versions of macOS, right-clicking the app and choosing **Open**
+does the same thing in one step.
+
+### Windows
+
+Not yet. The groundwork is in the code but no build exists —
+[docs/WINDOWS.md](docs/WINDOWS.md) is the plan.
+
+### One thing the desktop builds need
+
+Linux and macOS need **`yt-dlp`** and **`ffmpeg`**. yt-dlp installs
+itself — tap **Install** under Settings → Downloader, or have it on your
+`PATH` already. ffmpeg you install yourself:
+
+```bash
+brew install ffmpeg        # macOS
+sudo apt install ffmpeg    # Debian / Ubuntu
+```
+
+Without ffmpeg, downloads fall back to the best single pre-merged file,
+which is lower quality than what YouTube actually offers. The Android
+build needs neither — it carries its own.
 
 ## What it does
 
 - **Share to queue.** Hit Share in the YouTube app and pick MyTube. The
-  link goes straight into the queue and starts downloading. You can also
-  paste a link into the box at the top, and MyTube appears in Android's
-  "open with" list for YouTube links.
-- **Playlists and channels.** Share a playlist or a channel and MyTube
-  reads what is in it, then asks before filling the queue — it tells you
-  how many videos there are, and you can take all of them or just the
-  first. Up to 200 at a time. Sharing one video *from* a playlist still
-  queues only that video.
-- **Real downloads.** Videos are fetched with yt-dlp, so you get the
-  best video and audio streams available, merged into one file that
-  plays without a network connection. Settings offers 720p or 360p
-  instead when a smaller file matters more than the picture. MyTube
-  keeps yt-dlp updated by itself, which is what keeps downloads working
-  as YouTube changes.
-- **Watch before it has downloaded.** Share a link and it starts playing
-  in a second or two, streaming while the full-quality file downloads
-  behind it. When the file lands MyTube swaps to it, keeping your place.
-  Settings → Playback decides when: **Off**, **Wi-Fi only** (the
-  default) or **Always**. With nothing playing, a link you add starts on
-  its own; if something is already playing, it just downloads and waits
-  its turn.
-- **Video or audio.** Every item has a mode. Video keeps the picture;
-  audio downloads just the sound, which is roughly a tenth of the size
-  and perfect for talks, podcasts and music.
-- **A download size per connection.** Settings → Downloader keeps one
-  answer for Wi-Fi and another for mobile data. Wi-Fi starts at **Best**;
-  mobile data starts at **Audio only**, so leaving the house does not
-  quietly spend your allowance on pictures you did not ask for. Walk off
-  Wi-Fi mid-download and MyTube parks the download, switches to the
-  mobile-data setting and starts that item again — a half-fetched video
-  stream is no use to an audio download. Anything already on disk is
-  kept: a finished file is paid for, and re-fetching it would cost more
-  than the setting saves. Set a mode on a row by hand and that row stops
-  following the connection.
-- **Play with the screen off.** In audio mode the screen can sleep and
-  playback keeps going, with controls on the lock screen and in the
-  notification shade. In video mode MyTube holds the screen awake so it
-  doesn't dim on you mid-watch.
-- **Sleep timer.** Four durations to pick from, and playback stops when
-  the time runs out. Hold one to change it — anything from 1 to 90
-  minutes, and it stays that way. You can add ten more minutes without
-  restarting the countdown.
-- **Manage the queue.** Drag items into the order you want, switch any
-  item between video and audio, retry the ones that failed, and remove
-  what you're done with. Each row carries a thin line: how far the
-  download has got, and — on the row that is playing — how far in you
-  are, which stays readable once the transport controls have hidden
-  themselves. Drag the divider between the player and the
-  queue to give either one more room.
-- **Hand the queue to your phone.** The desktop app shows the queue as a
-  QR code; MyTube on the phone reads it and takes the list on, either
-  replacing what is queued, adding to the end, or jumping the line. A
-  long queue becomes a few codes you step through with the arrows.
-- **Reclaim space.** See exactly how much the downloads are using, clear
-  leftovers from cancelled downloads, or delete everything at once —
-  files and queue together, so the space stays reclaimed.
+  link goes into the queue and starts downloading. You can also paste a
+  link, and MyTube appears in Android's "open with" list for YouTube
+  links.
+- **Playlists and channels.** Share one and MyTube reads what is in it,
+  then asks before filling the queue — up to 200 at a time.
+- **Real downloads.** Fetched with yt-dlp: the best video and audio
+  streams available, merged into one file that plays with no network.
+  720p or 360p instead when a smaller file matters more.
+- **Watch before it has finished.** A shared link starts playing in a
+  second or two, streaming while the full-quality file downloads behind
+  it. When the file lands MyTube swaps to it, keeping your place.
+- **Video or audio.** Audio mode downloads just the sound — roughly a
+  tenth of the size, and right for talks, podcasts and music.
+- **A download size per connection.** One setting for Wi-Fi, another for
+  mobile data, so leaving the house doesn't quietly spend your allowance
+  on pictures you didn't ask for.
+- **Play with the screen off.** Audio keeps going with the screen asleep,
+  with lock-screen and notification controls. Video holds the screen
+  awake so it doesn't dim on you mid-watch.
+- **Sleep timer.** Four durations, adjustable, and ten more minutes
+  without restarting the countdown.
+- **Manage the queue.** Reorder by dragging, switch any item between
+  video and audio, retry what failed, remove what you're done with.
+- **Hand the queue to your phone.** The desktop shows the queue as a QR
+  code and the phone reads it — see below.
+- **Reclaim space.** See what the downloads are using, clear leftovers,
+  or delete everything at once.
 
 ## Using it
 
@@ -75,7 +139,7 @@ the one being fetched.
 
 A playlist or channel link is read first, and MyTube asks before adding
 anything: *Add all 47?*, or just the first video. Playlists keep their
-own order in the queue rather than arriving newest-first.
+own order rather than arriving newest-first.
 
 **Play it.** Tap any finished item; the player sits above the queue.
 Part-watched items pick up where you left off, and reopening the app
@@ -97,7 +161,7 @@ playback stops when it expires. Hold a duration to change what it is.
 there is a keyboard to paste links into, then hit the QR button in the
 top bar. Open MyTube on the phone, tap the scan button, and point it at
 the screen. The phone asks where the videos should go — first, last, or
-in place of what is already queued — and then downloads them itself.
+in place of what is already queued — and downloads them itself.
 
 Only the links travel, so the phone fetches its own copies at its own
 quality setting; nothing is copied between the devices. A QR code holds
@@ -111,24 +175,11 @@ through them. They can be scanned in any order.
 with them — otherwise the entries go straight back to waiting and the
 downloads you just deleted start again.
 
-## Installing
-
-Grab the APK from the
-[releases page](https://github.com/lockekk/mytube/releases) and open it
-on your phone. Android will ask you to allow installing from outside the
-Play Store.
-
-The APK is built for **arm64** phones, which is every Android phone made
-in roughly the last decade.
-
-MyTube is not on any app store, so it updates by downloading a newer APK
-and installing it over the top. Your queue and downloads are kept.
-
-## Keeping up with YouTube
+## When a download fails
 
 YouTube changes how it serves video every few weeks, and a yt-dlp that
-has fallen behind is the usual reason a download fails — often partway
-through, with a "403 Forbidden".
+has fallen behind is the usual reason — often partway through, with a
+"403 Forbidden".
 
 MyTube checks for a newer yt-dlp each time it starts and installs one
 when it finds it. **This happens independently of the app**: yt-dlp
@@ -140,26 +191,29 @@ Settings → Downloader shows the version in use and whether it is
 current, and has a **Check** button if you want to look right now. You
 can turn the automatic update off there.
 
-A download that fails is retried three times on its own, a few seconds
+A failed download is retried three times on its own, a few seconds
 apart, and the row says so while it happens — most failures are a
 dropped connection rather than anything you need to act on. If it still
 fails, the row shows the actual error and a retry button; tapping it
 buys another three automatic attempts. **Show error** in the row menu
 gives the full text.
 
-## Desktop
+<!--
+## Support
 
-The Linux (x64) and macOS (Apple silicon) builds are the same app with
-the same queue. They need `yt-dlp` and `ffmpeg` available — either on your `PATH`, or
-installed by tapping **Install** under Settings → Downloader. Without
-ffmpeg, downloads fall back to the best single pre-merged file, which is
-lower quality than what YouTube actually offers.
+Uncomment once the Ko-fi account exists and GitHub Sponsors is enabled.
+.github/FUNDING.yml is already in place and needs the same handle.
 
-## Building it yourself
+MyTube is free, and stays free. If it has been useful to you, you can
+[buy me a coffee](https://ko-fi.com/<handle>) — entirely optional, and
+it changes nothing about the app.
+-->
+
+## Building from source
 
 ```bash
 flutter pub get
-./run_task.sh            # lists the tasks
+./run_task.sh            # lists every task
 ./run_task.sh linux      # run it
 ./run_task.sh apk        # release APK
 ```
@@ -167,8 +221,10 @@ flutter pub get
 Artifacts land in `build/outputs/`. Pushes to `main` build the same
 things on CI; pushing a `v*` tag publishes them as a GitHub release.
 
-- [docs/RELEASING.md](docs/RELEASING.md) — signing key setup, cutting a release
+- [docs/RELEASING.md](docs/RELEASING.md) — signing keys, cutting a release
+- [docs/PUBLISHING.md](docs/PUBLISHING.md) — the go-public checklist
 - [docs/MACOS.md](docs/MACOS.md) — picking the project up on a Mac
+- [docs/WINDOWS.md](docs/WINDOWS.md) — the plan for a Windows build
 
 ## Credits
 
@@ -177,6 +233,11 @@ Android it runs through
 [youtubedl-android](https://github.com/JunkFood02/youtubedl-android),
 which packages yt-dlp and a Python runtime for the platform. Playback is
 [media_kit](https://github.com/media-kit/media-kit) over libmpv.
+
+## License
+
+[GPL-3.0](LICENSE). [THIRD_PARTY.md](THIRD_PARTY.md) lists what each
+build bundles and under what terms.
 
 Download only what you have the right to, and respect the terms of the
 sites you download from.

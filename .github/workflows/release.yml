@@ -119,6 +119,14 @@ jobs:
       - name: list what will be published
         run: ls -lh artifacts
 
+      # Published alongside the binaries so anyone who downloads one can
+      # check it arrived intact, and matches what this run built.
+      - name: checksum the artifacts
+        run: |
+          cd artifacts
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - uses: softprops/action-gh-release@v2
         with:
           files: artifacts/*
