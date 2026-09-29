@@ -21,9 +21,10 @@ echo "--- PREPARING A CLEAN SYSTEM ---"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 # What any desktop has anyway -- GTK, ALSA, a GL implementation, an X
-# server to draw on -- and nothing of libmpv or ffmpeg.
+# server to draw on -- and nothing of libmpv or ffmpeg. libgles2 because
+# the Flutter engine opens libGLESv2.so.2 at startup and aborts without.
 apt-get install -y -qq --no-install-recommends \
-  libgtk-3-0t64 libasound2t64 libgl1 libegl1 libgl1-mesa-dri \
+  libgtk-3-0t64 libasound2t64 libgl1 libegl1 libgles2 libgl1-mesa-dri \
   xvfb xauth ca-certificates \
   >/dev/null
 if ldconfig -p | grep -q 'libmpv\.so'; then fail "libmpv is installed here"; fi
