@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.util.Log
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
+import kotlin.system.exitProcess
 
 /**
  * Extends [AudioServiceActivity] rather than `FlutterActivity` because
@@ -20,6 +21,13 @@ class MainActivity : AudioServiceActivity() {
 
         /** Any value; the result is read back from the system, not from here. */
         const val NOTIFICATION_REQUEST = 1001
+
+        /**
+         * The engine [endProcessWithEngine] has already hooked. Static
+         * because the engine is shared across activities and outlives any
+         * one of them.
+         */
+        var guardedEngine: FlutterEngine? = null
     }
 
     private var ytdlp: YtdlpPlugin? = null
@@ -61,6 +69,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        endProcessWithEngine(flutterEngine)
         // Registered by hand: YtdlpPlugin is part of this app, not a
         // published Flutter plugin, so it is not in the generated
         // registrant.
@@ -83,6 +92,58 @@ class MainActivity : AudioServiceActivity() {
             Log.e(TAG, "failed to register the bluetooth bridge", e)
             null
         }
+    }
+
+    /**
+     * Ends the process when the Flutter engine is destroyed, instead of
+     * leaving a husk behind for the next launch to start up inside.
+     *
+     * This engine is not the activity's own. AudioServiceActivity hands
+     * out a cached one shared with the media service, and audio_service
+     * destroys it from AudioService.onDestroy() once the service is gone
+     * and no activity is attached. Destroying a FlutterEngine shuts down
+     * its Dart isolate, and that deletes every FFI callback the isolate
+     * created -- including the wakeup callback libmpv holds, which
+     * media_kit registers with mpv_set_wakeup_callback.
+     *
+     * Nothing stops libmpv when that happens: the Player is owned by Dart
+     * and there is no Dart left to dispose it, so mpv's threads carry on
+     * with a pointer into a trampoline the VM has freed. The next event
+     * mpv raises calls it, and the Dart VM aborts the whole process:
+     *
+     *     F/libc: Fatal signal 6 (SIGABRT) in tid NNNN (mpv/worker)
+     *     Abort message: runtime_entry.cc: 5122:
+     *       error: Callback invoked after it has been deleted.
+     *
+     * The process outlives the engine, so that abort does not land on the
+     * app that left mpv behind -- it lands on the next one to use the
+     * process. Sharing a link is exactly that: the share starts
+     * MainActivity, audio_service builds a second engine inside the same
+     * process, the app comes up, and a few seconds later the *old* mpv
+     * wakes and takes it down. On screen the app opens and vanishes, and
+     * whether the shared link survives is a race between the queue's
+     * debounced write and the abort.
+     *
+     * So the process goes when the engine does. There is nothing left to
+     * keep it for at that point -- no window, no media service -- and a
+     * cold start afterwards is clean.
+     */
+    private fun endProcessWithEngine(flutterEngine: FlutterEngine) {
+        // configureFlutterEngine runs for every activity that attaches to
+        // the shared engine, and each call would otherwise add a listener
+        // of its own.
+        if (guardedEngine === flutterEngine) return
+        guardedEngine = flutterEngine
+        flutterEngine.addEngineLifecycleListener(
+            object : FlutterEngine.EngineLifecycleListener {
+                override fun onPreEngineRestart() = Unit
+
+                override fun onEngineWillDestroy() {
+                    Log.i(TAG, "engine going; ending the process with it")
+                    exitProcess(0)
+                }
+            },
+        )
     }
 
     /**

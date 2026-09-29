@@ -36,7 +36,7 @@ class ShareIntake {
     try {
       // Shares that arrive while the app is already running. These reach
       // the plugin through onNewIntent, which is why MainActivity is
-      // declared launchMode="singleTop".
+      // declared launchMode="singleTask".
       _sub = ReceiveSharingIntent.instance.getMediaStream().listen(
         _dispatch,
         onError: (Object e) => DebugLogger.log(_tag, 'share stream error: $e'),
