@@ -175,9 +175,10 @@ Two consequences worth keeping in mind:
   repo built from the published tag satisfies this — provided the tag
   that built the APK is the tag that ships.
 
-Two `TODO` comments remain in `THIRD_PARTY.md`: the exact ffmpeg and
-libmpv build variants should be confirmed from upstream and named
-accurately. Neither blocks publishing.
+The exact ffmpeg and libmpv build variants are confirmed from the
+libraries in a built APK and the macOS frameworks, and named in
+`THIRD_PARTY.md`: youtubedl-android's ffmpeg is GPL-3.0-or-later,
+libmpv and the FFmpeg inside it are LGPL. None is `nonfree`.
 
 ## 3. README and donations
 

@@ -50,26 +50,28 @@ and secondarily the macOS dmg.
   yt-dlp's own GitHub releases at runtime on desktop.
 - **Python** — Python Software Foundation License. Bundled on Android
   via youtubedl-android.
-- **[ffmpeg](https://ffmpeg.org/)** — LGPL-2.1-or-later or GPL-2.0-or-later
-  depending on how the binary was configured. Bundled on Android via
-  youtubedl-android's `ffmpeg` artifact; a system package everywhere
-  else. <!-- TODO: confirm which configuration youtubedl-android ships
-  before the first public release. GPL-3.0 on this project is compatible
-  with either, but the variant should be named here accurately. -->
+- **[ffmpeg](https://ffmpeg.org/)** — GPL-3.0-or-later as bundled on
+  Android via youtubedl-android's `ffmpeg` artifact: FFmpeg 7.1, built by
+  Termux with `--enable-gpl --enable-version3`, and linking x264 and x265
+  (both GPL-2.0-or-later). No `--enable-nonfree`, so it is
+  redistributable. A system package everywhere else. Read from the
+  configure line FFmpeg embeds in the APK's own `libffmpeg.so`; re-check
+  it the same way when youtubedl-android is upgraded. (The FFmpeg inside
+  libmpv is a separate, LGPL build — see *Playback*.)
 
 ### Playback
 
 - **[media_kit](https://github.com/media-kit/media-kit)** — MIT. The Dart
   and platform glue only.
-- **[mpv / libmpv](https://mpv.io/)** — LGPL-2.1-or-later for the default
-  builds; mpv can also be built GPL-2.0-or-later. media_kit does not ship
-  libmpv in its own packages; it downloads prebuilt binaries at build
-  time from
+- **[mpv / libmpv](https://mpv.io/)** — LGPL-2.1-or-later. media_kit does
+  not ship libmpv in its own packages; it downloads prebuilt binaries at
+  build time from
   [libmpv-android-video-build](https://github.com/media-kit/libmpv-android-video-build)
-  (Android, the `default-*` variant) and bundles an `Mpv.framework` on
-  macOS. Linux links the system `libmpv2`.
-  <!-- TODO: confirm the exact variant and its licence from the upstream
-  build repo before the first public release. -->
+  (Android, the `default-*` variant) and bundles an `Mpv.framework` built
+  by [libmpv-darwin-build](https://github.com/media-kit/libmpv-darwin-build)
+  on macOS. Both are built with `-Dgpl=false`, and the FFmpeg libraries
+  inside them with `--disable-gpl --enable-version3`, so that FFmpeg is
+  LGPL-3.0-or-later. Linux links the system `libmpv2`.
 
 ### Flutter and Dart packages
 

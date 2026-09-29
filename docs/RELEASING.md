@@ -61,7 +61,7 @@ Then add four repository secrets under
 
 | Secret | Value |
 | --- | --- |
-| `ANDROID_KEYSTORE_BASE64` | `base64 -w0 < ~/.secrets/mytube-release-keystore.jks` |
+| `ANDROID_KEYSTORE_BASE64` | `base64 -w0 < ~/.secrets/mytube-release-keystore.jks` (Linux) or `base64 -i ~/.secrets/mytube-release-keystore.jks` (macOS) |
 | `ANDROID_KEYSTORE_PASSWORD` | the store password |
 | `ANDROID_KEY_ALIAS` | `mytube` |
 | `ANDROID_KEY_PASSWORD` | the key password |
