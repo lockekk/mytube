@@ -89,13 +89,15 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # Flutter's Linux desktop toolchain, plus libmpv for media_kit.
+      # Flutter's Linux desktop toolchain, plus libmpv, ffmpeg and patchelf
+      # for the packages to bundle.
       - name: install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             clang cmake ninja-build pkg-config \
-            libgtk-3-dev liblzma-dev libmpv-dev
+            libgtk-3-dev liblzma-dev libmpv-dev \
+            ffmpeg patchelf
 
       - uses: subosito/flutter-action@v2
         with:
@@ -112,6 +114,13 @@ jobs:
         run: |
           ./run_task.sh appimage
           ./run_task.sh deb
+
+      # The runner has libmpv and ffmpeg installed, so it cannot tell
+      # whether the packages bring their own. A fresh container can.
+      - name: test the packages on a clean system
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src ubuntu:24.04 \
+            scripts/test_linux_packages.sh build/outputs
 
       - uses: actions/upload-artifact@v4
         with:

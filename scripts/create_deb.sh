@@ -37,21 +37,24 @@ mkdir -p "$DEB_DIR/opt/$APP_ID" \
          "$DEB_DIR/DEBIAN"
 
 cp -r "$SOURCE_DIR/." "$DEB_DIR/opt/$APP_ID/"
+# libmpv and ffmpeg travel inside, as in the AppImage: one tested set of
+# libraries rather than whatever version the target release carries.
+scripts/bundle_linux_libs.sh "$DEB_DIR/opt/$APP_ID"
 ln -s "/opt/$APP_ID/$APP_NAME" "$DEB_DIR/usr/bin/$APP_NAME"
 cp "assets/$APP_ID.desktop" "$DEB_DIR/usr/share/applications/"
 cp "assets/app_icon_512.png" "$DEB_DIR/usr/share/icons/hicolor/512x512/apps/$APP_ID.png"
 
-# ffmpeg is a hard dependency: without it yt-dlp cannot mux the separate
-# video and audio streams YouTube serves, and downloads silently drop to
-# a lower-quality single file. yt-dlp is only Recommends — distro copies
-# go stale fast, and the app can fetch its own newer one from Settings.
+# libmpv and ffmpeg are bundled, so the only dependency left is the GTK
+# the Flutter shell runs on (renamed libgtk-3-0t64 in the 64-bit time_t
+# transition). yt-dlp is only Recommends -- distro copies go stale fast,
+# and the app can fetch its own newer one from Settings.
 cat > "$DEB_DIR/DEBIAN/control" <<EOF
 Package: $APP_NAME
 Version: $VERSION
 Section: video
 Priority: optional
 Architecture: $ARCH
-Depends: libmpv2 | libmpv1, ffmpeg
+Depends: libgtk-3-0t64 | libgtk-3-0
 Recommends: yt-dlp
 Maintainer: MyTube
 Description: Share-to-queue video downloader and offline player

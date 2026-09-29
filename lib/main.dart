@@ -91,7 +91,8 @@ Future<void> _initDesktopWindow() async {
 /// still work, so it is logged rather than allowed to abort startup.
 void _initMediaKit() {
   try {
-    MediaKit.ensureInitialized(libmpv: _macosLibmpvPath());
+    MediaKit.ensureInitialized(
+        libmpv: _macosLibmpvPath() ?? _linuxBundledLibmpvPath());
   } catch (e, s) {
     DebugLogger.error('startup', e, s);
   }
@@ -116,4 +117,22 @@ String? _macosLibmpvPath() {
     // Not fatal: media_kit falls back to its own resolution.
     return raw;
   }
+}
+
+/// On Linux, the libmpv the AppImage and .deb bundle, when there is one.
+///
+/// media_kit tries `libmpv.so` first, which only exists where libmpv-dev
+/// is installed — and there it would load the system copy alongside the
+/// bundled one the video plugin already pulled in. The absolute path
+/// dedupes against the plugin's copy instead.
+///
+/// Null for a `flutter run` build, which uses the system libmpv.
+String? _linuxBundledLibmpvPath() {
+  if (!Platform.isLinux) return null;
+  final exeDir = File(Platform.resolvedExecutable).parent.path;
+  for (final name in const ['libmpv.so.2', 'libmpv.so.1']) {
+    final bundled = File('$exeDir/lib/$name');
+    if (bundled.existsSync()) return bundled.path;
+  }
+  return null;
 }

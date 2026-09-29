@@ -123,6 +123,12 @@ class DesktopTools {
     final exe = Platform.isWindows ? '$name.exe' : name;
     final managedPath = p.join(managed.path, exe);
     if (await File(managedPath).exists()) return managedPath;
+    // A copy shipped beside the app executable — the Linux AppImage and
+    // .deb bundle ffmpeg there. It beats PATH because it is the one the
+    // package was tested with, and it is there on a machine with none.
+    final bundledPath =
+        p.join(File(Platform.resolvedExecutable).parent.path, exe);
+    if (await File(bundledPath).exists()) return bundledPath;
     return await _onPath(exe) ?? await _wellKnown(exe);
   }
 
@@ -180,8 +186,9 @@ class DesktopTools {
   /// replacing any copy already there. Returns a short status line.
   ///
   /// Only yt-dlp is managed: it is the piece that goes stale weekly as
-  /// YouTube changes. ffmpeg is a stable system package, so this asks the
-  /// user to install it rather than shipping a 70 MB binary downloader.
+  /// YouTube changes. ffmpeg is stable, so it ships inside the Linux
+  /// packages and comes from the system elsewhere, rather than through a
+  /// 70 MB binary downloader.
   Future<String> installOrUpdateYtdlp() async {
     if (!supported) return 'Not a desktop platform.';
     final asset = _releaseAsset();

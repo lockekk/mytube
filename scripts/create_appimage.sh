@@ -20,13 +20,6 @@ if [[ ! -d "$SOURCE_DIR" ]]; then
   exit 1
 fi
 
-# media_kit loads libmpv at runtime. It is not bundled here, so the
-# AppImage still needs it present on the target machine.
-if ! ldconfig -p 2>/dev/null | grep -q "libmpv.so"; then
-  echo "WARNING: libmpv not found on this build host."
-  echo "         Playback needs it at runtime: sudo apt install libmpv2"
-fi
-
 VERSION=$(grep '^version:' pubspec.yaml | head -n1 | awk '{print $2}' | cut -d'+' -f1)
 ARCH=$(uname -m)
 
@@ -38,6 +31,8 @@ mkdir -p "$APPDIR/usr/bin" \
          "$APPDIR/usr/share/icons/hicolor/512x512/apps"
 
 cp -r "$SOURCE_DIR/." "$APPDIR/usr/bin/"
+# libmpv and ffmpeg travel inside, so the target machine needs neither.
+scripts/bundle_linux_libs.sh "$APPDIR/usr/bin"
 
 cp "assets/$APP_ID.desktop" "$APPDIR/usr/share/applications/"
 # appimagetool expects the desktop file and icon at the AppDir root too.
@@ -46,10 +41,12 @@ cp "assets/app_icon_512.png" "$APPDIR/usr/share/icons/hicolor/512x512/apps/$APP_
 cp "assets/app_icon_512.png" "$APPDIR/$APP_ID.png"
 cp "assets/app_icon_512.png" "$APPDIR/.DirIcon"
 
+# No LD_LIBRARY_PATH: the executable and every bundled library carry a
+# RUNPATH to lib/, and an exported path would leak into the yt-dlp and
+# ffmpeg children.
 cat > "$APPDIR/AppRun" <<EOF
 #!/bin/sh
 HERE="\$(dirname "\$(readlink -f "\${0}")")"
-export LD_LIBRARY_PATH="\$HERE/usr/bin/lib:\$LD_LIBRARY_PATH"
 exec "\$HERE/usr/bin/$APP_NAME" "\$@"
 EOF
 chmod +x "$APPDIR/AppRun"
