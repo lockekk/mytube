@@ -44,17 +44,19 @@ ln -s "/opt/$APP_ID/$APP_NAME" "$DEB_DIR/usr/bin/$APP_NAME"
 cp "assets/$APP_ID.desktop" "$DEB_DIR/usr/share/applications/"
 cp "assets/app_icon_512.png" "$DEB_DIR/usr/share/icons/hicolor/512x512/apps/$APP_ID.png"
 
-# libmpv and ffmpeg are bundled, so the only dependency left is the GTK
-# the Flutter shell runs on (renamed libgtk-3-0t64 in the 64-bit time_t
-# transition). yt-dlp is only Recommends -- distro copies go stale fast,
-# and the app can fetch its own newer one from Settings.
+# libmpv and ffmpeg are bundled, so what is left is what the bundle
+# deliberately leaves to the system: the GTK the Flutter shell runs on,
+# and ALSA, which has to match the host's sound setup. Both were renamed
+# with a t64 suffix in the 64-bit time_t transition. yt-dlp is only
+# Recommends -- distro copies go stale fast, and the app can fetch its
+# own newer one from Settings.
 cat > "$DEB_DIR/DEBIAN/control" <<EOF
 Package: $APP_NAME
 Version: $VERSION
 Section: video
 Priority: optional
 Architecture: $ARCH
-Depends: libgtk-3-0t64 | libgtk-3-0
+Depends: libgtk-3-0t64 | libgtk-3-0, libasound2t64 | libasound2
 Recommends: yt-dlp
 Maintainer: MyTube
 Description: Share-to-queue video downloader and offline player

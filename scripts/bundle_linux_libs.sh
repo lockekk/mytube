@@ -100,4 +100,5 @@ patchelf --set-rpath '$ORIGIN/lib' "$BUNDLE/ffmpeg" "$BUNDLE/ffprobe"
   "$FFMPEG" -hide_banner -version | grep -E '^(ffmpeg version|configuration:)'
 } > "$BUNDLE/bundled-libraries.txt"
 
-echo "Bundled ${#copied[@]} libraries, $(du -sh "$LIB" | cut -f1) in lib/ now."
+echo "Bundled ${#copied[@]} libraries, $(du -sh "$LIB" | cut -f1) in lib/ now. Largest:"
+(cd "$LIB" && du -h "${copied[@]}" | sort -rh | head -n 12) || true

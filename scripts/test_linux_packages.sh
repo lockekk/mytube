@@ -20,22 +20,28 @@ fail() { printf 'FAIL: %b\n' "$*" >&2; exit 1; }
 echo "--- PREPARING A CLEAN SYSTEM ---"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-# What any desktop has anyway -- GTK, a GL implementation, an X server to
-# draw on -- and nothing of libmpv or ffmpeg.
+# What any desktop has anyway -- GTK, ALSA, a GL implementation, an X
+# server to draw on -- and nothing of libmpv or ffmpeg.
 apt-get install -y -qq --no-install-recommends \
-  libgtk-3-0t64 libgl1 libegl1 libgl1-mesa-dri xvfb xauth ca-certificates \
+  libgtk-3-0t64 libasound2t64 libgl1 libegl1 libgl1-mesa-dri \
+  xvfb xauth ca-certificates \
   >/dev/null
 if ldconfig -p | grep -q 'libmpv\.so'; then fail "libmpv is installed here"; fi
 if command -v ffmpeg >/dev/null; then fail "ffmpeg is installed here"; fi
 
-# Every ELF file under $1 finds every library it asks for.
+# The app and the two ffmpeg tools, in bundle $1, find every library
+# they load. Every bundled library is loaded by one of the three, so this
+# covers them all -- and asking each file one at a time would not: the
+# Flutter plugins find libflutter_linux_gtk.so only because the
+# executable has already loaded it, which ldd on a plugin alone cannot
+# see.
 check_resolves() {
-  local missing
-  missing="$(find "$1" -type f \( -name '*.so*' -o -perm -u+x \) -print0 \
-    | xargs -0 -n1 sh -c 'ldd "$0" 2>/dev/null | grep "not found" | sed "s|^|$0:|"' \
-    || true)"
+  local missing="" f
+  for f in "$1/mytube" "$1/ffmpeg" "$1/ffprobe"; do
+    missing+="$(ldd "$f" | grep 'not found' | sed "s|^|$f:|" || true)"
+  done
   [[ -z "$missing" ]] || fail "unresolved libraries:\n$missing"
-  echo "ok: every library under $1 resolves"
+  echo "ok: the app, ffmpeg and ffprobe in $1 resolve every library"
 }
 
 # Starts the app under Xvfb and expects it still running after 20s, with
@@ -68,7 +74,7 @@ check_starts() {
 echo "--- APPIMAGE ---"
 cd "$(mktemp -d)"
 "$APPIMAGE" --appimage-extract >/dev/null
-check_resolves squashfs-root
+check_resolves squashfs-root/usr/bin
 squashfs-root/usr/bin/ffmpeg -hide_banner -version | head -n1
 check_starts "$PWD/squashfs-root/AppRun" "$PWD/squashfs-root/usr/bin/ffmpeg"
 
