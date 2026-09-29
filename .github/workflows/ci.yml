@@ -106,12 +106,18 @@ jobs:
       - name: flutter pub get
         run: flutter pub get
 
-      - name: build Linux package
-        run: ./run_task.sh deb
+      # Both Linux packages, as release.yml builds them, so a broken
+      # AppImage step shows up here rather than on the first tag.
+      - name: build Linux packages
+        run: |
+          ./run_task.sh appimage
+          ./run_task.sh deb
 
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-deb
-          path: build/outputs/*.deb
+          name: linux
+          path: |
+            build/outputs/*.AppImage
+            build/outputs/*.deb
           if-no-files-found: error
           retention-days: 14
