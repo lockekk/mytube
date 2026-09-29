@@ -57,9 +57,11 @@ SHA256: 57:8A:90:E9:3F:1B:3D:25:B2:5C:14:F0:71:26:F3:F4:
 
 ### Linux
 
-Two builds, both x64:
+Two builds, both x64, and both carry their own libmpv and ffmpeg, so
+there is nothing else to install. They need glibc 2.38 or newer:
+Ubuntu 24.04, Debian 13, Fedora 39, or later.
 
-- **`.AppImage`** — runs anywhere. `chmod +x` it and run it.
+- **`.AppImage`** — any of those distros. `chmod +x` it and run it.
 - **`.deb`** — for Debian and Ubuntu. `sudo apt install ./MyTube_*.deb`
 
 ### macOS

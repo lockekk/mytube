@@ -18,20 +18,25 @@ imposes nothing on this project's releases).
 | --- | --- | --- | --- |
 | yt-dlp | bundled | fetched at runtime | fetched at runtime |
 | Python runtime | bundled | — | — |
-| ffmpeg | bundled | system package | system package |
-| libmpv | bundled | system package | bundled |
+| ffmpeg | bundled | bundled | system package |
+| libmpv | bundled | bundled | bundled |
 | Flutter engine | bundled | bundled | bundled |
 
-The Linux artifacts deliberately bundle neither libmpv nor ffmpeg:
-[`create_appimage.sh`](scripts/create_appimage.sh) leaves libmpv to the
-host, and [`create_deb.sh`](scripts/create_deb.sh) declares
-`Depends: libmpv2 | libmpv1, ffmpeg`. On desktop, yt-dlp is downloaded
-by the app into its own storage at runtime
-([`desktop_tools.dart`](lib/services/ytdlp/desktop_tools.dart)), which is
-the user fetching it, not this project shipping it.
+The Linux artifacts bundle libmpv, the `ffmpeg` and `ffprobe` tools, and
+the libraries those need, copied from the Ubuntu 24.04 packages of the
+build runner by
+[`bundle_linux_libs.sh`](scripts/bundle_linux_libs.sh). What the host
+must match itself — glibc, GTK, the GL stack, ALSA — is left to it. Each
+artifact carries a `bundled-libraries.txt` naming the Ubuntu package and
+version every copied file came from; the corresponding source is
+`apt-get source <package>=<version>` from the Ubuntu archive.
 
-So the redistribution obligations are concentrated in **the Android APK**,
-and secondarily the macOS dmg.
+On desktop, yt-dlp is downloaded by the app into its own storage at
+runtime ([`desktop_tools.dart`](lib/services/ytdlp/desktop_tools.dart)),
+which is the user fetching it, not this project shipping it.
+
+So the redistribution obligations fall on **the Android APK** and **the
+Linux artifacts** alike, and more lightly on the macOS dmg.
 
 ## Components and licences
 
@@ -54,16 +59,20 @@ and secondarily the macOS dmg.
   Android via youtubedl-android's `ffmpeg` artifact: FFmpeg 7.1, built by
   Termux with `--enable-gpl --enable-version3`, and linking x264 and x265
   (both GPL-2.0-or-later). No `--enable-nonfree`, so it is
-  redistributable. A system package everywhere else. Read from the
-  configure line FFmpeg embeds in the APK's own `libffmpeg.so`; re-check
-  it the same way when youtubedl-android is upgraded. (The FFmpeg inside
-  libmpv is a separate, LGPL build — see *Playback*.)
+  redistributable. Read from the configure line FFmpeg embeds in the
+  APK's own `libffmpeg.so`; re-check it the same way when
+  youtubedl-android is upgraded. (The FFmpeg inside libmpv is a
+  separate, LGPL build — see *Playback*.)
+  On Linux, Ubuntu 24.04's FFmpeg 6.1.1 is bundled, built with
+  `--enable-gpl`: GPL-2.0-or-later. Its libraries serve libmpv as well.
+  A system package on macOS.
 
 ### Playback
 
 - **[media_kit](https://github.com/media-kit/media-kit)** — MIT. The Dart
   and platform glue only.
-- **[mpv / libmpv](https://mpv.io/)** — LGPL-2.1-or-later. media_kit does
+- **[mpv / libmpv](https://mpv.io/)** — LGPL-2.1-or-later on Android and
+  macOS, GPL-2.0-or-later on Linux. media_kit does
   not ship libmpv in its own packages; it downloads prebuilt binaries at
   build time from
   [libmpv-android-video-build](https://github.com/media-kit/libmpv-android-video-build)
@@ -71,7 +80,10 @@ and secondarily the macOS dmg.
   by [libmpv-darwin-build](https://github.com/media-kit/libmpv-darwin-build)
   on macOS. Both are built with `-Dgpl=false`, and the FFmpeg libraries
   inside them with `--disable-gpl --enable-version3`, so that FFmpeg is
-  LGPL-3.0-or-later. Linux links the system `libmpv2`.
+  LGPL-3.0-or-later. Linux bundles Ubuntu 24.04's `libmpv2` (mpv 0.37),
+  which is built with mpv's default `gpl=true` and links the GPL FFmpeg
+  above: GPL-2.0-or-later. Both GPL-2.0-or-later components can be
+  combined under this project's GPL-3.0.
 
 ### Flutter and Dart packages
 
