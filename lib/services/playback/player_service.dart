@@ -127,6 +127,20 @@ class PlayerService extends ChangeNotifier {
   /// very thing the open is about to restore.
   bool _opening = false;
 
+  /// What [playing] answers while an open is in flight, or null when
+  /// none is.
+  ///
+  /// Opening a media stops mpv for a few hundred milliseconds, and mpv
+  /// reports that as `playing = false`. Letting that reach the media
+  /// session is not cosmetic. audio_service turns any `playing: false`
+  /// into stopForeground(), and Android will not hand a backgrounded app
+  /// its foreground service back: the process drops to cached, is frozen
+  /// a minute later, and the sound stops for good — while the
+  /// notification, detached rather than removed, goes on claiming to
+  /// play. So an open reports the state it is opening *into*, which is
+  /// the only state a listener was ever in.
+  bool? _openingInto;
+
   /// True when the pause was Android's idea rather than the user's.
   /// Only such a pause is picked back up when the interruption ends; a
   /// deliberate one stays put however the focus moves afterwards.
@@ -218,7 +232,7 @@ class PlayerService extends ChangeNotifier {
     return value.clamp(0.0, 1.0);
   }
 
-  bool get playing => _playing;
+  bool get playing => _openingInto ?? _playing;
   bool get buffering => _buffering;
   Duration get position => _position;
   Duration get duration => _duration;
@@ -447,6 +461,7 @@ class PlayerService extends ChangeNotifier {
     final resumeAt = resume && start > 2 ? Duration(seconds: start) : null;
 
     _opening = true;
+    _openingInto = autoPlay;
     // A fresh media is a fresh track selection, whatever the last one
     // was. Forgetting it here is what stops [_applyVideoTrack] skipping
     // the one call that has to happen: the open below is already a
@@ -499,7 +514,13 @@ class PlayerService extends ChangeNotifier {
       // reports mean something again.
       _opening = false;
     }
-    if (autoPlay) await play();
+    try {
+      if (autoPlay) await play();
+    } finally {
+      // Cleared only once play() has told mpv, so not even the instant
+      // between the two can read as a pause.
+      _openingInto = null;
+    }
     // Only a stream is put on notice. A file that will not open fails
     // loudly and immediately; a stream can hang indefinitely.
     if (_source == _Source.stream && autoPlay) _armStreamWatchdog(item);
@@ -622,6 +643,7 @@ class PlayerService extends ChangeNotifier {
     DebugLogger.log(_tag, 'swapping to the file at ${at.inSeconds}s');
 
     _opening = true;
+    _openingInto = wasPlaying;
     // As in [playItem]: the file about to be opened carries its own
     // tracks, so what the stream was told means nothing to it.
     _videoTrackOn = null;
@@ -659,12 +681,18 @@ class PlayerService extends ChangeNotifier {
       // is to leave it alone and try again next time the item is opened.
       DebugLogger.log(_tag, 'could not swap to the file: $e');
       _swapClock = null;
+      _openingInto = null;
       return;
     } finally {
       _opening = false;
     }
 
-    if (wasPlaying) await play();
+    try {
+      if (wasPlaying) await play();
+    } finally {
+      // As in [playItem]: a swap must never read as a pause.
+      _openingInto = null;
+    }
     // The picture is black from the open() above until mpv has decoded
     // a frame of the new file, so every millisecond here is one the
     // user spends looking at nothing. Logged in its parts because they

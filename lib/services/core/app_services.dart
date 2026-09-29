@@ -312,10 +312,25 @@ class AppServices {
           // Android keeps only a small icon's alpha, and the launcher
           // icon is a solid square, so the shade drew a blank block.
           androidNotificationIcon: 'drawable/ic_stat_mytube',
-          // Keeps the service in the foreground while playing, which is
-          // what stops Android freezing the process on screen-off.
-          androidNotificationOngoing: true,
-          androidStopForegroundOnPause: true,
+          // Both deliberately false, and the pair is what keeps
+          // background playback alive.
+          //
+          // Dropping the foreground service on a pause is a one-way
+          // door on Android 14+: taking it back needs
+          // startForegroundService(), which a backgrounded app is
+          // refused ("Background started FGS: Disallowed"). The service
+          // is then merely bound, the process falls to cached, Android
+          // freezes it about a minute later, and playback dies mid-item
+          // — leaving the notification, which stopForeground() detaches
+          // rather than removes, still showing the last state it saw.
+          // So the service holds the foreground through a pause, and
+          // only Stop tears it down.
+          //
+          // androidNotificationOngoing then has nothing left to do — a
+          // foreground service's notification is already ongoing — and
+          // audio_service asserts the two cannot be mixed.
+          androidNotificationOngoing: false,
+          androidStopForegroundOnPause: false,
         ),
       );
     } catch (e, s) {
