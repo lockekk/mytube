@@ -26,10 +26,10 @@ dependencies:
   # Keep the screen alive while a video is on.
   wakelock_plus: ^1.3.2
 
-  # Share sheet intake: YouTube shares a link as plain text.
-  # Pinned: 1.9.0 requires compileSdk 37 and a Kotlin Gradle DSL that the
-  # current toolchain does not provide.
-  receive_sharing_intent: 1.8.1
+  # No share-sheet package. receive_sharing_intent was dropped because it
+  # pushes the shared link at a Dart listener, and a share can arrive
+  # before Dart is alive to have registered one -- see ShareIntake.
+  # android/.../SharePlugin.kt holds the link until Dart asks for it.
 
   # The app's own version, read from the installed package rather than
   # kept in a constant that would drift from pubspec.

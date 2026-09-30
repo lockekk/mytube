@@ -1,6 +1,7 @@
 package com.mytube.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -32,6 +33,7 @@ class MainActivity : AudioServiceActivity() {
 
     private var ytdlp: YtdlpPlugin? = null
     private var bluetooth: BluetoothPlugin? = null
+    private var share: SharePlugin? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,6 +94,36 @@ class MainActivity : AudioServiceActivity() {
             Log.e(TAG, "failed to register the bluetooth bridge", e)
             null
         }
+        // Registered before the launch intent is offered to it, which is
+        // the whole point: a share that arrives this early has nothing in
+        // Dart to hand it to yet, so SharePlugin holds it instead.
+        share = try {
+            SharePlugin(flutterEngine.dartExecutor.binaryMessenger).also {
+                it.offer(intent)
+            }
+        } catch (e: Throwable) {
+            Log.e(TAG, "failed to register the share bridge", e)
+            null
+        }
+    }
+
+    /**
+     * A share arriving while this activity already exists.
+     *
+     * Two of them reach here that Dart cannot be listening for yet. The
+     * launchMode is singleTask, so a share into a running app comes
+     * through here rather than starting a second activity -- and so does
+     * a share into an app whose process Android has reclaimed but whose
+     * ActivityRecord it kept, where this runs during `onCreate` with no
+     * Dart alive at all. [SharePlugin] holds the link for both.
+     *
+     * setIntent so getIntent() answers with the share that actually
+     * brought the app up, rather than whatever the record was carrying.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        share?.offer(intent)
     }
 
     /**
@@ -166,6 +198,8 @@ class MainActivity : AudioServiceActivity() {
         ytdlp = null
         bluetooth?.dispose()
         bluetooth = null
+        share?.dispose()
+        share = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 }
