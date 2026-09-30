@@ -415,6 +415,15 @@ class PlayerService extends ChangeNotifier {
   /// remember what to come back to. Set by the owner.
   void Function(String? id)? onCurrentChanged;
 
+  /// How long an item may hold up its own start waiting to learn what
+  /// gain it should play at.
+  ///
+  /// One round trip to YouTube is around half a second, so a second is
+  /// enough for the answer to arrive and short enough that a slow one
+  /// does not read as the app failing to start. Past it the item plays
+  /// unnormalized, which is what it did before any of this existed.
+  static const _loudnessGrace = Duration(seconds: 1);
+
   /// Loads [item] and starts playing from its remembered position.
   ///
   /// [autoPlay] false loads and seeks without starting. That is how a
@@ -471,6 +480,7 @@ class PlayerService extends ChangeNotifier {
       // Before the open, not after: mpv resolves the gain as it loads a
       // file, so a value set afterwards would not reach the one just
       // opened. See [_applyLoudness].
+      await _awaitLoudness(item);
       await _applyLoudness(item);
       // Opened *at* the resume point rather than seeked to it afterwards.
       // A seek issued straight after open() is dropped on the floor --
@@ -568,6 +578,33 @@ class PlayerService extends ChangeNotifier {
       // at the level it was uploaded at, which is what every item did
       // before this existed.
       DebugLogger.log(_tag, 'could not set the loudness gain: $e');
+    }
+  }
+
+  /// Waits, briefly, for [item] to learn what gain it should play at.
+  ///
+  /// The gain is resolved off a network round trip that the queue fires
+  /// the moment an item becomes playable — and becoming playable is
+  /// also what starts it. Both the preview and the finished download
+  /// notify their listeners in the same synchronous breath as they ask
+  /// for the gain, so without this the item is already open and playing
+  /// when the answer lands, half a second too late for the file mpv has
+  /// just loaded. A stream lost that race every single time: it plays
+  /// flat while the downloaded copy of the same video, whose gain was
+  /// resolved long before anyone pressed play, comes out as much as ten
+  /// decibels louder.
+  ///
+  /// Bounded by [_loudnessGrace] and never fatal. The lookup is shared
+  /// rather than restarted, so giving up on it here does not cancel it:
+  /// the answer still reaches the item, in time for the download to be
+  /// adopted at the right level even when it missed the stream.
+  Future<void> _awaitLoudness(QueueItem item) async {
+    if (item.loudnessGainDb != null) return;
+    try {
+      await _queue.ensureLoudness(item.id).timeout(_loudnessGrace);
+    } catch (e) {
+      DebugLogger.log(_tag,
+          'starting ${item.title} without waiting for its loudness: $e');
     }
   }
 
