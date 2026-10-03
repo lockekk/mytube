@@ -1,0 +1,23 @@
+# Vendored from serious_python_darwin 5.0.0 (Apache-2.0, flet-dev/serious-python),
+# cut down to iOS only. See VENDORED.md for what changed and why.
+name: serious_python_darwin
+description: iOS implementation of the serious_python plugin, iOS-only copy for MyTube
+version: 5.0.0
+publish_to: none
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+  flutter: '>=3.7.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  plugin_platform_interface: ^2.1.8
+  serious_python_platform_interface: 5.0.0
+  path: ^1.9.0
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: SeriousPythonPlugin
+        dartPluginClass: SeriousPythonDarwin
+        ffiPlugin: true
+        sharedDarwinSource: true

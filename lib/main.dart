@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'services/core/app_services.dart';
@@ -23,6 +25,11 @@ Future<void> main() async {
         FlutterError.presentError(details);
         DebugLogger.error('flutter', details.exception, details.stack);
       };
+
+      if (DebugLogger.verbose && Platform.isIOS) {
+        final support = await getApplicationSupportDirectory();
+        DebugLogger.logToFile(p.join(support.path, 'mytube.log'));
+      }
 
       _initMediaKit();
       await _initDesktopWindow();

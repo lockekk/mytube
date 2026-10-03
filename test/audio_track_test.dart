@@ -29,6 +29,14 @@ void main() {
       }
     });
 
+    test('still leads when H.264 is preferred', () {
+      for (final quality in DownloadQuality.values) {
+        for (final mode in PlaybackMode.values) {
+          expect(quality.sortSpec(mode, preferH264: true), startsWith('lang,'));
+        }
+      }
+    });
+
     test('is what the probe gets for free, having no sort of its own', () {
       // The preview asks only for a format and prints, so yt-dlp's
       // default sort applies untouched — and that already puts the

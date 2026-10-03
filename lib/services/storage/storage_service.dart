@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -26,8 +27,22 @@ class StorageService {
     final support = await getApplicationSupportDirectory();
     final dir = Directory(p.join(support.path, 'media'));
     await dir.create(recursive: true);
+    if (Platform.isIOS) await _excludeFromBackup(dir);
     _root = dir;
     return dir;
+  }
+
+  /// iOS backs Application Support up to iCloud unless told not to, and
+  /// video that can be fetched again has no business filling someone's
+  /// iCloud quota. Re-asserted on every launch: it is one cheap call,
+  /// and it costs nothing to be sure.
+  static Future<void> _excludeFromBackup(Directory dir) async {
+    try {
+      await const MethodChannel('mytube/storage')
+          .invokeMethod<bool>('excludeFromBackup', dir.path);
+    } catch (e) {
+      DebugLogger.log(_tag, 'could not exclude ${dir.path} from backup: $e');
+    }
   }
 
   /// The JSON file holding the queue.
@@ -96,6 +111,22 @@ class StorageService {
       }
     }
     return freed;
+  }
+
+  /// Where [path] is now, or null when it is nowhere.
+  ///
+  /// Usually [path] itself. On iOS an app update moves the app's whole
+  /// container, so a stored absolute path keeps the old container's name;
+  /// the part below the media directory still names the file, and is
+  /// looked for under the media directory as it is today.
+  Future<String?> locate(String path) async {
+    if (await File(path).exists()) return path;
+    final dir = await root();
+    final marker = '${p.separator}${p.basename(dir.path)}${p.separator}';
+    final at = path.lastIndexOf(marker);
+    if (at < 0) return null;
+    final moved = p.join(dir.path, path.substring(at + marker.length));
+    return await File(moved).exists() ? moved : null;
   }
 
   /// Deletes one media file, tolerating a path that is already gone.

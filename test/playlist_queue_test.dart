@@ -45,6 +45,7 @@ class _FakeBackend implements YtdlpBackend {
     required String directory,
     required PlaybackMode mode,
     required DownloadQuality quality,
+    bool preferH264 = false,
     void Function(YtdlpProgress)? onProgress,
   }) =>
       throw UnimplementedError();

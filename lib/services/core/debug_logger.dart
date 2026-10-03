@@ -25,13 +25,31 @@ class DebugLogger {
       Platform.environment['MYTUBE_VERBOSE'] == '1' ||
       const bool.fromEnvironment('MYTUBE_VERBOSE');
 
+  /// Where a verbose build also writes, when it has somewhere to.
+  ///
+  /// iOS is the reason. A release build there prints to no console a
+  /// developer can attach to, so without a file the verbose build would
+  /// trace into nothing. The file is in the app's own storage, readable
+  /// from the Mac with `devicectl device copy from`.
+  static IOSink? _file;
+
+  static void logToFile(String path) {
+    _file ??= File(path).openWrite(mode: FileMode.append);
+    _file!.writeln('--- ${DateTime.now().toIso8601String()} started');
+  }
+
+  static void _write(String line) {
+    debugPrint(line);
+    _file?.writeln('${DateTime.now().toIso8601String()} $line');
+  }
+
   static void log(String tag, String message) {
     if (!verbose) return;
-    debugPrint('[$tag] $message');
+    _write('[$tag] $message');
   }
 
   static void error(String tag, Object error, [StackTrace? stack]) {
-    debugPrint('[$tag] ERROR: $error');
-    if (stack != null) debugPrint('$stack');
+    _write('[$tag] ERROR: $error');
+    if (stack != null) _write('$stack');
   }
 }

@@ -511,8 +511,9 @@ class PlayerService extends ChangeNotifier {
       await _applyVideoTrack();
       // A streamed picture arrives with no sound of its own — YouTube
       // has no format carrying both — so the second URL is attached as
-      // an extra track once the first is open.
-      final audioUrl = preview?.audioUrl;
+      // an extra track once the first is open. An iOS download is the
+      // same pair on disk (see [QueueItem.audioPath]).
+      final audioUrl = localPath != null ? item.audioPath : preview?.audioUrl;
       if (audioUrl != null) await _addAudioTrack(audioUrl);
       if (resumeAt != null) {
         // open() reports zero until it has decoded, and a restored item
@@ -710,6 +711,8 @@ class PlayerService extends ChangeNotifier {
       // for the file. Re-applied against the item as it is now.
       _videoVisible = item.mode == PlaybackMode.video;
       await _applyVideoTrack();
+      final audioPath = item.audioPath;
+      if (audioPath != null) await _addAudioTrack(audioPath);
       tracked = clock.elapsedMilliseconds;
       _position = at;
       _source = _Source.file;

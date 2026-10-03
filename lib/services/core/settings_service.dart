@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -95,6 +97,7 @@ class SettingsService extends ChangeNotifier {
   static const _kStreamWhileDownloading = 'streamWhileDownloading';
   static const _kAutoPlayOnAdd = 'autoPlayOnAdd';
   static const _kNormalizeLoudness = 'normalizeLoudness';
+  static const _kPreferH264 = 'preferH264';
   // Version-2 keys. The originals held `kind:name`, which listed one
   // headset three times over — it is an A2DP sink and an SCO pair — and
   // meant blocking one connection of a device left the others free.
@@ -120,6 +123,7 @@ class SettingsService extends ChangeNotifier {
   StreamPolicy _streamWhileDownloading = StreamPolicy.wifiOnly;
   bool _autoPlayOnAdd = true;
   bool _normalizeLoudness = true;
+  bool _preferH264 = _preferH264ByDefault;
   List<String> _audioDevicesSeen = const [];
   Set<String> _audioDevicesBlocked = const {};
 
@@ -237,6 +241,17 @@ class SettingsService extends ChangeNotifier {
   /// would rather ride the volume key themselves — can say so here.
   bool get normalizeLoudness => _normalizeLoudness;
 
+  /// Fetch H.264 video ahead of a higher resolution in AV1 or VP9.
+  ///
+  /// On by default on iOS only. An iPhone decodes H.264 in hardware and
+  /// the newer codecs, on most models, on the CPU — which is heat and
+  /// battery for a picture that, on a phone screen, is no better. The
+  /// other platforms keep fetching the best picture there is unless
+  /// told otherwise, which is what they have always done.
+  bool get preferH264 => _preferH264;
+
+  static bool get _preferH264ByDefault => Platform.isIOS;
+
   /// Names of Bluetooth outputs this app has seen, newest first.
   ///
   /// A fallback for the settings list, which prefers the paired list
@@ -301,6 +316,7 @@ class SettingsService extends ChangeNotifier {
         StreamPolicy.fromName(prefs.getString(_kStreamWhileDownloading));
     _autoPlayOnAdd = prefs.getBool(_kAutoPlayOnAdd) ?? true;
     _normalizeLoudness = prefs.getBool(_kNormalizeLoudness) ?? true;
+    _preferH264 = prefs.getBool(_kPreferH264) ?? _preferH264ByDefault;
     _audioDevicesSeen = prefs.getStringList(_kDevicesSeen) ?? const [];
     _audioDevicesBlocked =
         (prefs.getStringList(_kDevicesBlocked) ?? const []).toSet();
@@ -519,6 +535,15 @@ class SettingsService extends ChangeNotifier {
     _normalizeLoudness = value;
     notifyListeners();
     await _prefs?.setBool(_kNormalizeLoudness, value);
+  }
+
+  /// Applies from the next download. Files already fetched stay as they
+  /// are; restarting an item fetches it again under the new choice.
+  Future<void> setPreferH264(bool value) async {
+    if (_preferH264 == value) return;
+    _preferH264 = value;
+    notifyListeners();
+    await _prefs?.setBool(_kPreferH264, value);
   }
 
   Future<void> setAutoUpdateYtdlp(bool value) async {

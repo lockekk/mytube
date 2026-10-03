@@ -284,6 +284,11 @@ class _SettingsPageState extends State<SettingsPage> {
             if (NetworkStatus.hasCellular)
               ..._downloadTier(DownloadNetwork.cellular, settings),
             _SettingSwitch(
+              value: settings.preferH264,
+              onChanged: settings.setPreferH264,
+              title: 'Prefer H.264 (easier on the battery, up to 1080p)',
+            ),
+            _SettingSwitch(
               value: settings.autoUpdateYtdlp,
               onChanged: settings.setAutoUpdateYtdlp,
               title: 'Keep yt-dlp up to date',

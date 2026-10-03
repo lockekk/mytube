@@ -54,6 +54,15 @@ void main() {
       expect(restored.positionSeconds, 7);
     });
 
+    test('keeps the separate sound file an iOS download has', () {
+      final item = ready(mode: PlaybackMode.video, audioOnlyFile: false)
+        ..filePath = '/media/a [id].f137.mp4'
+        ..audioPath = '/media/a [id].f140.m4a';
+      final restored = QueueItem.fromJson(item.toJson());
+      expect(restored.filePath, '/media/a [id].f137.mp4');
+      expect(restored.audioPath, '/media/a [id].f140.m4a');
+    });
+
     test('an interrupted download comes back queued, not downloading', () {
       // The partial file is swept on startup, so "downloading" could
       // never be resumed as-is.
@@ -71,6 +80,7 @@ void main() {
       expect(restored.mode, PlaybackMode.video);
       expect(restored.state, ItemState.queued);
       expect(restored.audioOnlyFile, isFalse);
+      expect(restored.audioPath, isNull);
       expect(restored.positionSeconds, 0);
     });
   });

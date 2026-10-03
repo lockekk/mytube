@@ -48,7 +48,12 @@ enum DownloadQuality {
   /// few hundred bytes a second smaller than the track it was made
   /// from, so every tier below Best fetched the dub. Naming `lang` here
   /// puts it back above the size and resolution fields that follow.
-  String sortSpec(PlaybackMode mode) {
+  ///
+  /// [preferH264] puts H.264 ahead of resolution. Phones decode it in
+  /// hardware, where AV1 and VP9 — what YouTube serves above 1080p, and
+  /// often below — fall to the CPU on all but the newest of them. The
+  /// cost is the picture: YouTube's H.264 stops at 1080p.
+  String sortSpec(PlaybackMode mode, {bool preferH264 = false}) {
     if (mode == PlaybackMode.audio) {
       // Audio carries no picture to shrink, so the cap does nothing
       // here. Anything but Best prefers the smaller file, and the
@@ -59,9 +64,10 @@ enum DownloadQuality {
         DownloadQuality.smallest => 'lang,+abr,+size,ext:m4a:mp4,acodec:m4a',
       };
     }
+    final codec = preferH264 ? 'vcodec:h264,' : '';
     final cap = this.cap;
-    if (cap == null) return 'lang,ext:mp4:m4a,acodec:m4a';
-    return 'lang,res:$cap,+size,ext:mp4:m4a,acodec:m4a';
+    if (cap == null) return 'lang,${codec}ext:mp4:m4a,acodec:m4a';
+    return 'lang,${codec}res:$cap,+size,ext:mp4:m4a,acodec:m4a';
   }
 }
 
@@ -139,6 +145,10 @@ class YtdlpProgress {
 
 class YtdlpResult {
   final String filePath;
+
+  /// The sound, when it arrived as a file of its own. iOS only: see
+  /// [QueueItem.audioPath].
+  final String? audioPath;
   final String? title;
   final String? videoId;
   final int? durationSeconds;
@@ -154,6 +164,7 @@ class YtdlpResult {
 
   const YtdlpResult({
     required this.filePath,
+    this.audioPath,
     this.title,
     this.videoId,
     this.durationSeconds,
@@ -261,11 +272,13 @@ abstract class YtdlpBackend {
   Future<String?> unavailableReason();
 
   /// Fetches [url] into [directory] using [mode] to pick the streams.
+  /// See [DownloadQuality.sortSpec] for [preferH264].
   YtdlpDownload start({
     required String url,
     required String directory,
     required PlaybackMode mode,
     required DownloadQuality quality,
+    bool preferH264 = false,
     void Function(YtdlpProgress)? onProgress,
   });
 

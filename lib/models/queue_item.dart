@@ -83,6 +83,14 @@ class QueueItem {
   /// Absolute path of the finished media file. Null until [ItemState.ready].
   String? filePath;
 
+  /// The sound, when it is a file of its own rather than inside [filePath].
+  ///
+  /// iOS only. Everywhere else ffmpeg merges picture and sound into one
+  /// file; iOS gives an app no ffmpeg to run, so a video download there
+  /// stays two files and the player plays them together, exactly as it
+  /// already does for a streamed preview.
+  String? audioPath;
+
   /// True when [filePath] holds audio with no video stream, i.e. it was
   /// fetched in [PlaybackMode.audio]. Playing it as video is not possible
   /// without re-fetching.
@@ -146,6 +154,7 @@ class QueueItem {
     this.modePinned = false,
     this.state = ItemState.queued,
     this.filePath,
+    this.audioPath,
     this.audioOnlyFile = false,
     this.durationSeconds,
     this.fileSizeBytes,
@@ -239,6 +248,7 @@ class QueueItem {
                 : state)
             .name,
         'filePath': filePath,
+        'audioPath': audioPath,
         'audioOnlyFile': audioOnlyFile,
         'durationSeconds': durationSeconds,
         'fileSizeBytes': fileSizeBytes,
@@ -265,6 +275,7 @@ class QueueItem {
           orElse: () => ItemState.queued,
         ),
         filePath: json['filePath'] as String?,
+        audioPath: json['audioPath'] as String?,
         audioOnlyFile: json['audioOnlyFile'] as bool? ?? false,
         durationSeconds: json['durationSeconds'] as int?,
         fileSizeBytes: json['fileSizeBytes'] as int?,

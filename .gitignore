@@ -34,6 +34,10 @@ macos/Pods/
 macos/Flutter/ephemeral/
 macos/Flutter/GeneratedPluginRegistrant.swift
 
+# iOS: the Python runtime serious_python downloads, and its staging
+# (scripts/stage_ios_python.sh writes under build/, already ignored).
+third_party/serious_python_darwin/darwin/dist_ios/
+
 # Linux
 linux/flutter/ephemeral/
 
@@ -44,3 +48,6 @@ build_dmg/
 
 # Coverage
 coverage/
+
+# Python bytecode (ios/python is run on the Mac in tests too)
+__pycache__/

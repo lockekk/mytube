@@ -2,7 +2,7 @@ name: mytube
 description: "A share-to-queue YouTube downloader and offline player."
 publish_to: 'none'
 
-version: 0.2.0+1
+version: 0.3.0+1
 
 environment:
   sdk: ^3.11.4
@@ -53,6 +53,14 @@ dependencies:
   # Telling Wi-Fi from cellular, so streaming a video before its download
   # lands can be held back on a metered connection.
   connectivity_plus: ^6.1.0
+
+  # The Python yt-dlp runs on in the iOS build. A trimmed, iOS-only copy
+  # of serious_python's darwin plugin, so no other platform's build
+  # carries a Python runtime it never uses -- see third_party/.
+  serious_python_darwin:
+    path: third_party/serious_python_darwin
+  serious_python_platform_interface: 5.0.0
+  ffi: ^2.1.2
 
   path: ^1.9.1
   path_provider: ^2.1.5

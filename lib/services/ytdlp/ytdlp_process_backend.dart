@@ -58,6 +58,7 @@ class YtdlpProcessBackend implements YtdlpBackend {
     required String directory,
     required PlaybackMode mode,
     required DownloadQuality quality,
+    bool preferH264 = false,
     void Function(YtdlpProgress)? onProgress,
   }) {
     final completer = Completer<YtdlpResult>();
@@ -78,6 +79,7 @@ class YtdlpProcessBackend implements YtdlpBackend {
         directory: directory,
         mode: mode,
         quality: quality,
+        preferH264: preferH264,
         ffmpeg: tools.ffmpegPath,
       );
       // Whether this run fetches one file or two is decided by the same
@@ -305,6 +307,7 @@ class YtdlpProcessBackend implements YtdlpBackend {
     required String directory,
     required PlaybackMode mode,
     required DownloadQuality quality,
+    required bool preferH264,
     required String? ffmpeg,
   }) {
     final sep = Platform.pathSeparator;
@@ -326,7 +329,7 @@ class YtdlpProcessBackend implements YtdlpBackend {
       // that did. Must match the Kotlin side's template exactly.
       'before_dl:$_metaPrefix%(id)s\t%(duration)s\t%(webpage_url)s\t%(title)s',
       '-o', '$directory$sep%(title).200B [%(id)s].%(ext)s',
-      ..._formatArgs(mode, quality, ffmpeg),
+      ..._formatArgs(mode, quality, ffmpeg, preferH264: preferH264),
       '--',
       url.trim(),
     ];
@@ -337,15 +340,16 @@ class YtdlpProcessBackend implements YtdlpBackend {
   static List<String> _formatArgs(
     PlaybackMode mode,
     DownloadQuality quality,
-    String? ffmpeg,
-  ) {
+    String? ffmpeg, {
+    required bool preferH264,
+  }) {
     if (mode == PlaybackMode.audio) {
       return <String>[
         if (ffmpeg != null) ...['--ffmpeg-location', ffmpeg],
         '-f', 'bestaudio/best',
         // Re-encoding costs quality and time; m4a is already what YouTube
         // serves for its best audio and every target platform plays it.
-        '-S', quality.sortSpec(mode),
+        '-S', quality.sortSpec(mode, preferH264: preferH264),
       ];
     }
     if (ffmpeg == null) {
@@ -356,7 +360,7 @@ class YtdlpProcessBackend implements YtdlpBackend {
     return <String>[
       '--ffmpeg-location', ffmpeg,
       '-f', 'bestvideo+bestaudio/best',
-      '-S', quality.sortSpec(mode),
+      '-S', quality.sortSpec(mode, preferH264: preferH264),
       '--merge-output-format', 'mp4',
     ];
   }

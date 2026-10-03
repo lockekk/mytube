@@ -1,0 +1,11 @@
+# What the iOS build bundles next to ios/python/main.py. All pure Python,
+# so one install serves every iOS architecture.
+#
+# yt-dlp updates itself at run time (see update() in main.py); this pin is
+# only the copy a fresh install starts with. yt-dlp-ejs carries the
+# YouTube challenge solver scripts and must match what that yt-dlp expects
+# (its pyproject pins it). certifi is the CA bundle: Python on iOS has no
+# access to the system trust store.
+yt-dlp==2026.8.19
+yt-dlp-ejs==0.8.0
+certifi==2026.7.22

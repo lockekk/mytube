@@ -7,6 +7,10 @@ import '../core/debug_logger.dart';
 
 /// Receives links shared into the app from other apps.
 ///
+/// On iOS there is one entry point, the share extension, which leaves
+/// each link in an app group for ios/Runner/SharePlugin.swift to hand
+/// over; it can hold several, so a drain takes links until none is left.
+///
 /// Two Android entry points end up here, and they arrive shaped
 /// differently:
 ///
@@ -48,7 +52,7 @@ class ShareIntake {
 
   bool _started = false;
 
-  static bool get supported => Platform.isAndroid;
+  static bool get supported => Platform.isAndroid || Platform.isIOS;
 
   Future<void> start() async {
     if (!supported || _started) return;
@@ -74,13 +78,19 @@ class ShareIntake {
   /// drain able to overlap without delivering the same link twice —
   /// whichever gets there first takes it, and the other finds an empty
   /// hand.
+  ///
+  /// Takes until there is nothing left. Android holds one link and so
+  /// answers null the second time; iOS can have kept several while the
+  /// app was closed, and each was its own decision to queue something.
   Future<void> _drain() {
     _work = _work.then((_) async {
       try {
-        final url = await _channel.invokeMethod<String>('takePending');
-        if (url == null || url.isEmpty) return;
-        DebugLogger.log(_tag, 'shared: $url');
-        await _onUrl(url);
+        while (true) {
+          final url = await _channel.invokeMethod<String>('takePending');
+          if (url == null || url.isEmpty) return;
+          DebugLogger.log(_tag, 'shared: $url');
+          await _onUrl(url);
+        }
       } catch (e, s) {
         DebugLogger.error(_tag, e, s);
       }

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -221,6 +220,10 @@ class DownloadManager extends ChangeNotifier {
   /// The tier in force. Never null, so [_runOne] always has an answer.
   DownloadChoice get downloadChoice => _choice ?? DownloadChoice.best;
 
+  /// Whether to fetch H.264 ahead of a better picture in another codec.
+  /// See [SettingsService.preferH264]. Read as each download starts.
+  bool preferH264 = false;
+
   /// Called when an item's file lands, so the player can swap a stream
   /// it is part-way through for the real thing.
   ///
@@ -251,8 +254,9 @@ class DownloadManager extends ChangeNotifier {
       _items.where((i) => i.state == ItemState.queued).length;
 
   /// Paths the queue still claims, so the cache sweeper knows what to spare.
-  Set<String> get claimedPaths =>
-      _items.map((i) => i.filePath).whereType<String>().toSet();
+  Set<String> get claimedPaths => {
+        for (final i in _items) ...[?i.filePath, ?i.audioPath],
+      };
 
   QueueItem? byId(String id) {
     for (final item in _items) {
@@ -296,12 +300,25 @@ class DownloadManager extends ChangeNotifier {
   /// reclaims storage, and a "ready" item pointing at nothing would fail
   /// confusingly at play time instead of visibly here.
   Future<void> _reconcileWithDisk() async {
+    final storage = StorageService.instance;
     for (final item in _items) {
       final path = item.filePath;
       if (path == null) continue;
-      if (await File(path).exists()) continue;
+      // iOS moves an app's container to a new path when the app is
+      // updated, so a path written by the last version names a folder
+      // that no longer exists while the file sits safely in the new one.
+      final found = await storage.locate(path);
+      final audio = item.audioPath;
+      final foundAudio = audio == null ? null : await storage.locate(audio);
+      if (found != null && (audio == null || foundAudio != null)) {
+        item
+          ..filePath = found
+          ..audioPath = foundAudio;
+        continue;
+      }
       item
         ..filePath = null
+        ..audioPath = null
         ..fileSizeBytes = null
         ..progress = 0
         ..state = ItemState.queued;
@@ -441,6 +458,7 @@ class DownloadManager extends ChangeNotifier {
     _epochs.remove(id);
     if (_currentItemId == id) await _cancelCurrent();
     await StorageService.instance.deleteFile(item.filePath);
+    await StorageService.instance.deleteFile(item.audioPath);
     _items.removeWhere((i) => i.id == id);
     _notify();
     _scheduleSave();
@@ -507,8 +525,10 @@ class DownloadManager extends ChangeNotifier {
         ..progress = 0;
     } else if (refetch) {
       await StorageService.instance.deleteFile(item.filePath);
+      await StorageService.instance.deleteFile(item.audioPath);
       item
         ..filePath = null
+        ..audioPath = null
         ..fileSizeBytes = null
         ..audioOnlyFile = false
         ..positionSeconds = 0
@@ -574,9 +594,11 @@ class DownloadManager extends ChangeNotifier {
     // Half a restarted item left visible to that is how a row ends up
     // reading "queued" on screen while it downloads underneath.
     final orphan = item.filePath;
+    final orphanAudio = item.audioPath;
     item
       ..state = ItemState.queued
       ..filePath = null
+      ..audioPath = null
       ..fileSizeBytes = null
       ..audioOnlyFile = false
       ..positionSeconds = 0
@@ -589,6 +611,7 @@ class DownloadManager extends ChangeNotifier {
     _notify();
 
     await StorageService.instance.deleteFile(orphan);
+    await StorageService.instance.deleteFile(orphanAudio);
     // Written straight away rather than debounced, for the same reason
     // [setMode] is: the file this row named has just been deleted, and a
     // queue file still pointing at it would survive the app closing in
@@ -942,6 +965,7 @@ class DownloadManager extends ChangeNotifier {
       // the setting — or walking off Wi-Fi — affects everything still
       // waiting.
       quality: downloadChoice.effectiveQuality,
+      preferH264: preferH264,
       onProgress: (progress) {
         // A progress tick for a download that has since been cancelled
         // must not resurrect its row.
@@ -960,11 +984,13 @@ class DownloadManager extends ChangeNotifier {
       if (restarted()) {
         DebugLogger.log(_tag, 'restarted mid-download; dropping the file');
         await StorageService.instance.deleteFile(result.filePath);
+        await StorageService.instance.deleteFile(result.audioPath);
         return;
       }
       item
         ..state = ItemState.ready
         ..filePath = result.filePath
+        ..audioPath = result.audioPath
         ..title = result.title ?? item.title
         ..videoId = result.videoId ?? item.videoId
         ..durationSeconds = result.durationSeconds ?? item.durationSeconds

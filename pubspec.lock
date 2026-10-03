@@ -138,7 +138,7 @@ packages:
     source: hosted
     version: "1.3.3"
   ffi:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: ffi
       sha256: "6d7fd89431262d8f3125e81b50d3847a091d846eafcd4fdb88dd06f36d705a45"
@@ -632,6 +632,21 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.2.2"
+  serious_python_darwin:
+    dependency: "direct main"
+    description:
+      path: "third_party/serious_python_darwin"
+      relative: true
+    source: path
+    version: "5.0.0"
+  serious_python_platform_interface:
+    dependency: "direct main"
+    description:
+      name: serious_python_platform_interface
+      sha256: cf2a87e1b3de9424963f6ef0a4b8f913dbfdc1e9bccf855c721249ee9f19d7c3
+      url: "https://pub.dev"
+    source: hosted
+    version: "5.0.0"
   shared_preferences:
     dependency: "direct main"
     description:

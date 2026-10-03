@@ -4,8 +4,8 @@ Share a video from YouTube, and MyTube downloads it and plays it back
 offline — with the screen off if you want, and a sleep timer so it stops
 on its own.
 
-Runs on **Android**, **Linux** and **macOS**. Free, no account, no ads,
-no tracking. Not on any app store.
+Runs on **Android**, **iOS**, **Linux** and **macOS**. Free, no account,
+no ads, no tracking. Not on any app store.
 
 <!--
 Screenshots go here once there are some. Two or three: the queue with a
@@ -80,6 +80,33 @@ one-time step:
 
 On older versions of macOS, right-clicking the app and choosing **Open**
 does the same thing in one step.
+
+### iPhone and iPad
+
+Not downloadable: MyTube is not on the App Store and never will be, and
+iOS installs nothing else without a developer account. If you have one,
+build it yourself and install it on your own devices:
+
+```bash
+./run_task.sh ios        # picks the connected or wireless device
+```
+
+It is signed with the team set in the Xcode project, so change
+`DEVELOPMENT_TEAM` (and the `com.lockekk.mytube` bundle and app group
+ids) to your own first. iOS 16 or newer.
+
+iOS lets an app run no other program, so yt-dlp runs on a Python built
+into the app, and it differs from Android in a few ways:
+
+- **Downloads pause when you leave the app**, unless something is
+  playing. iOS suspends it after about thirty seconds; the download
+  picks up again when you come back.
+- **A video is two files**, picture and sound, played together. There is
+  no ffmpeg on iOS to merge them. Inside the app you will not notice.
+- **H.264 is preferred** by default, up to 1080p, because iPhones decode
+  it in hardware. Settings → Downloader turns that off.
+- Links from sites that need ffmpeg (live streams, a few non-YouTube
+  sites) fail, and volume matching works for YouTube links only.
 
 ### Windows
 
@@ -212,6 +239,9 @@ it changes nothing about the app.
 -->
 
 ## Building from source
+
+The iOS build also needs `python3` on the Mac, to stage yt-dlp into the
+app; `./run_task.sh ios` does that before every build.
 
 ```bash
 flutter pub get

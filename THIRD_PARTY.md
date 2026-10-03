@@ -14,13 +14,17 @@ download, so MyTube redistributes it) versus **provided by the system or
 fetched at runtime** (MyTube never redistributes it, and its licence
 imposes nothing on this project's releases).
 
-| Component | Android `.apk` | Linux `.AppImage` / `.deb` | macOS `.dmg` |
-| --- | --- | --- | --- |
-| yt-dlp | bundled | fetched at runtime | fetched at runtime |
-| Python runtime | bundled | — | — |
-| ffmpeg | bundled | bundled | system package |
-| libmpv | bundled | bundled | bundled |
-| Flutter engine | bundled | bundled | bundled |
+| Component | Android `.apk` | iOS (own devices) | Linux `.AppImage` / `.deb` | macOS `.dmg` |
+| --- | --- | --- | --- | --- |
+| yt-dlp | bundled | bundled, updated at runtime | fetched at runtime | fetched at runtime |
+| Python runtime | bundled | bundled | — | — |
+| ffmpeg | bundled | — | bundled | system package |
+| libmpv | bundled | bundled | bundled | bundled |
+| Flutter engine | bundled | bundled | bundled | bundled |
+
+The iOS build is not distributed — it is built from source and installed
+on the builder's own devices — so it carries no redistribution
+obligations of its own. What it bundles is listed under *iOS* below.
 
 The Linux artifacts bundle libmpv, the `ffmpeg` and `ffprobe` tools, and
 the libraries those need, copied from the Ubuntu 24.04 packages of the
@@ -98,6 +102,23 @@ Linux artifacts** alike, and more lightly on the macOS dmg.
   `shared_preferences`, `http`, `url_launcher` — are MIT, BSD or
   Apache-2.0. See `pubspec.lock` for exact versions and each package's
   page on pub.dev for its licence.
+
+### iOS
+
+- **CPython** 3.14 — Python Software Foundation License — and its
+  OpenSSL, libffi, SQLite, bzip2, xz and zstd, as built by
+  [flet-dev/python-build](https://github.com/flet-dev/python-build).
+- **[serious_python](https://github.com/flet-dev/serious-python)** and
+  **dart_bridge** — Apache-2.0. An iOS-only copy of its darwin plugin is
+  in [`third_party/serious_python_darwin`](third_party/serious_python_darwin/VENDORED.md).
+- **yt-dlp** — The Unlicense. **[yt-dlp-ejs](https://github.com/yt-dlp/ejs)**
+  — The Unlicense, bundling meriyah (ISC) and astring (MIT): the scripts
+  that solve YouTube's player challenge, run on the system's
+  JavaScriptCore. The approach comes from
+  [FreeTube for iOS](https://github.com/leshkodev/freetube) (MIT).
+- **[certifi](https://github.com/certifi/python-certifi)** — MPL-2.0, used
+  unmodified: the CA bundle Python checks TLS against.
+- libmpv as on macOS, via `media_kit_libs_ios_video` (LGPL build).
 
 ## What GPL-3.0 obliges
 

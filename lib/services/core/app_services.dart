@@ -13,6 +13,7 @@ import '../share/share_intake.dart';
 import '../ytdlp/ytdlp_android_backend.dart';
 import '../ytdlp/ytdlp_backend.dart';
 import '../ytdlp/ytdlp_process_backend.dart';
+import '../ytdlp/ytdlp_python_backend.dart';
 import '../ytdlp/ytdlp_status.dart';
 import 'debug_logger.dart';
 import 'network_policy.dart';
@@ -81,15 +82,18 @@ class AppServices {
     final settings = SettingsService.instance;
     await settings.load();
 
-    // The two backends are not interchangeable implementations of the
-    // same trick: desktop spawns the yt-dlp binary, Android drives a
-    // Python runtime bundled in the APK because the platform forbids
-    // exec'ing a downloaded binary.
+    // Not interchangeable implementations of the same trick: desktop
+    // spawns the yt-dlp binary, Android drives a Python runtime bundled
+    // in the APK because the platform forbids exec'ing a downloaded
+    // binary, and iOS, which forbids running any other program at all,
+    // runs yt-dlp on a Python embedded in the app itself.
     final YtdlpBackend backend = Platform.isAndroid
         ? YtdlpAndroidBackend()
-        : YtdlpProcessBackend();
+        : Platform.isIOS
+            ? YtdlpPythonBackend()
+            : YtdlpProcessBackend();
 
-    final queue = DownloadManager(backend);
+    final queue = DownloadManager(backend)..preferH264 = settings.preferH264;
     final player = PlayerService(queue)
       ..keepScreenOnForVideo = settings.keepScreenOnForVideo
       ..autoPlayNext = settings.autoPlayNext;
@@ -131,6 +135,7 @@ class AppServices {
     settings.addListener(() {
       player.keepScreenOnForVideo = settings.keepScreenOnForVideo;
       player.autoPlayNext = settings.autoPlayNext;
+      queue.preferH264 = settings.preferH264;
       services._applyDownloadChoice();
     });
 
@@ -297,11 +302,14 @@ class AppServices {
     unawaited(player.playItem(item));
   }
 
-  /// Android only: registers the media session that keeps playback alive
-  /// with the screen off. Desktop has no equivalent and needs none — the
-  /// process is not frozen when its window loses focus.
+  /// Phones only: registers the media session that keeps playback alive
+  /// with the screen off — Android's foreground service, and on iOS the
+  /// lock-screen and Control Center controls (the `audio` background
+  /// mode in Info.plist is what keeps the app running). Desktop has no
+  /// equivalent and needs none — the process is not frozen when its
+  /// window loses focus.
   Future<void> _startAudioService() async {
-    if (!Platform.isAndroid) return;
+    if (!Platform.isAndroid && !Platform.isIOS) return;
     try {
       _audioHandler = await AudioService.init<MyTubeAudioHandler>(
         builder: () => MyTubeAudioHandler(player),

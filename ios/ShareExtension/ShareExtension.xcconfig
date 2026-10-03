@@ -1,0 +1,5 @@
+// The share extension is not a Flutter target and links nothing from
+// CocoaPods, but its Info.plist takes the app's version from Flutter's
+// generated settings so the two never disagree -- iOS refuses to install
+// an extension whose version differs from its app's.
+#include "../Flutter/Generated.xcconfig"

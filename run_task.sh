@@ -66,6 +66,7 @@ TASKS=(
   "linux:run on Linux"
   "macos:run on macOS"
   "android:run on a connected Android device"
+  "ios:build and install on an iPhone or iPad (yours, signed by your team)"
   "apk:build the release APK (arm64)"
   "appimage:build a Linux AppImage"
   "deb:build a Linux .deb package"
@@ -73,10 +74,41 @@ TASKS=(
   "keystore:create the release signing key (once, before the first release)"
   "install:adb install the APK from build/outputs"
   "logs:tail this app's device logs"
+  "ios-log:copy the log off an iPhone or iPad (a --verbose build writes one)"
   "analyze:flutter analyze --fatal-infos"
   "test:flutter test"
   "clean:flutter clean, then pub get"
 )
+
+# Picks one iOS device and leaves its id in IOS_DEVICE_ID.
+#
+# `flutter run -d ios` does not work: -d matches an id or a name, and
+# neither a device's UDID nor its name contains "ios". Wireless devices
+# also need longer than Flutter's default to be found. Both lessons from
+# score-cut's runner, which this follows.
+select_ios_device() {
+  IOS_DEVICE_ID=""
+  command -v jq >/dev/null || { echo "jq is needed to pick an iOS device." >&2; return 1; }
+  echo "Looking for iOS devices (waiting for wireless ones)..." >&2
+  local devices count pick
+  devices=$(flutter devices --machine --device-timeout 15 2>/dev/null \
+    | jq -r '.[] | select((.targetPlatform // "") | startswith("ios"))
+                 | select(.isSupported == true) | "\(.id)\t\(.name)"')
+  count=$(printf '%s\n' "$devices" | grep -c . || true)
+  if [[ "$count" -eq 0 ]]; then
+    echo "No iOS device found. Is it unlocked, trusted, and (if wireless) on this network?" >&2
+    return 1
+  fi
+  if [[ "$count" -eq 1 ]]; then
+    IOS_DEVICE_ID=$(printf '%s\n' "$devices" | cut -f1)
+    echo "Using $(printf '%s\n' "$devices" | cut -f2) ($IOS_DEVICE_ID)" >&2
+    return 0
+  fi
+  printf '%s\n' "$devices" | awk -F'\t' '{ printf "  %d) %s (%s)\n", NR, $2, $1 }' >&2
+  read -r -p "Install to which device? " pick
+  IOS_DEVICE_ID=$(printf '%s\n' "$devices" | sed -n "${pick}p" | cut -f1)
+  [[ -n "$IOS_DEVICE_ID" ]] || { echo "No device numbered $pick." >&2; return 1; }
+}
 
 usage() {
   echo "Tasks:"
@@ -95,6 +127,16 @@ case "${1:-menu}" in
   linux)   flutter run -d linux --release ;;
   macos)   flutter run -d macos --release ;;
   android) flutter run --release --target-platform android-arm64 "${DART_DEFINES[@]}" ;;
+
+  ios)
+    # Signed with the team in the Xcode project, for devices registered
+    # to it -- this is not an App Store build and never will be. The
+    # Python half (yt-dlp and the worker in ios/python) is staged first;
+    # see scripts/stage_ios_python.sh.
+    select_ios_device
+    eval "$(scripts/stage_ios_python.sh)"
+    flutter run --release -d "$IOS_DEVICE_ID" --device-timeout 30 "${DART_DEFINES[@]}"
+    ;;
 
   apk)
     # arm64 only: the bundled Python, ffmpeg and libmpv runtimes are
@@ -167,6 +209,20 @@ EOF
     ;;
 
   logs)    adb logcat -v time -s YtdlpPlugin:V flutter:V AndroidRuntime:E ;;
+
+  ios-log)
+    # A release build on iOS prints to no console that can be attached
+    # to, so `./run_task.sh ios --verbose` writes its log into the app's
+    # own storage instead, and this fetches it.
+    select_ios_device
+    mkdir -p build
+    xcrun devicectl device copy from --device "$IOS_DEVICE_ID" \
+      --domain-type appDataContainer --domain-identifier com.lockekk.mytube \
+      --source "Library/Application Support/mytube.log" \
+      --destination build/ios-mytube.log >/dev/null
+    tail -n 200 build/ios-mytube.log
+    echo "(whole log: build/ios-mytube.log)"
+    ;;
   analyze) flutter analyze --fatal-infos ;;
   test)    flutter test ;;
   clean)   flutter clean && flutter pub get ;;
