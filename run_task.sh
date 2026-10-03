@@ -40,6 +40,10 @@ finalize() {
 # flag has to be compiled in -- which is the whole reason this option
 # exists: without it a release APK could not be traced on the very device
 # it was misbehaving on, which is most of them.
+#
+# Both arrays here can be empty, so each is expanded as
+# ${A[@]+"${A[@]}"}: the bash 3.2 a Mac ships with calls a plain
+# "${A[@]}" of an empty array unbound, and set -u stops the script.
 DART_DEFINES=()
 VERBOSE_TAG=""
 ARGS=()
@@ -49,7 +53,7 @@ for arg in "$@"; do
     *)            ARGS+=("$arg") ;;
   esac
 done
-set -- "${ARGS[@]}"
+set -- ${ARGS[@]+"${ARGS[@]}"}
 
 if [[ "${MYTUBE_VERBOSE:-}" == "1" ]]; then
   export MYTUBE_VERBOSE=1
@@ -126,7 +130,7 @@ usage() {
 case "${1:-menu}" in
   linux)   flutter run -d linux --release ;;
   macos)   flutter run -d macos --release ;;
-  android) flutter run --release --target-platform android-arm64 "${DART_DEFINES[@]}" ;;
+  android) flutter run --release --target-platform android-arm64 ${DART_DEFINES[@]+"${DART_DEFINES[@]}"} ;;
 
   ios)
     # Signed with the team in the Xcode project, for devices registered
@@ -135,7 +139,7 @@ case "${1:-menu}" in
     # see scripts/stage_ios_python.sh.
     select_ios_device
     eval "$(scripts/stage_ios_python.sh)"
-    flutter run --release -d "$IOS_DEVICE_ID" --device-timeout 30 "${DART_DEFINES[@]}"
+    flutter run --release -d "$IOS_DEVICE_ID" --device-timeout 30 ${DART_DEFINES[@]+"${DART_DEFINES[@]}"}
     ;;
 
   apk)
@@ -143,7 +147,7 @@ case "${1:-menu}" in
     # per-ABI, so building all three would triple the APK for hardware
     # this app never runs on. (Set here, not in Gradle — the Flutter
     # Gradle plugin overwrites abiFilters from --target-platform.)
-    flutter build apk --release --target-platform android-arm64 "${DART_DEFINES[@]}"
+    flutter build apk --release --target-platform android-arm64 ${DART_DEFINES[@]+"${DART_DEFINES[@]}"}
     finalize build/app/outputs/flutter-apk/app-release.apk "android${VERBOSE_TAG}" apk arm64
     ;;
 
