@@ -133,4 +133,27 @@ void main() {
       expect(playerHeight(tester), closeTo(paneSpace * 0.6, 0.5));
     });
   });
+
+  group('axisFor', () {
+    test('a phone turned landscape goes side by side', () {
+      expect(SplitView.axisFor(const Size(844, 390)), Axis.horizontal);
+    });
+
+    test('a phone held upright stacks', () {
+      expect(SplitView.axisFor(const Size(390, 844)), Axis.vertical);
+    });
+
+    test('an upright tablet stacks, though it is wide enough', () {
+      // iPad Air 11" in portrait, as the user saw it split in two.
+      expect(SplitView.axisFor(const Size(820, 1180)), Axis.vertical);
+    });
+
+    test('the same tablet turned landscape goes side by side', () {
+      expect(SplitView.axisFor(const Size(1180, 820)), Axis.horizontal);
+    });
+
+    test('a landscape window too narrow for two columns stacks', () {
+      expect(SplitView.axisFor(const Size(640, 480)), Axis.vertical);
+    });
+  });
 }

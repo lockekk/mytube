@@ -60,6 +60,22 @@ class SplitView extends StatefulWidget {
   /// this is meant to fit.
   static const minFirst = 0.2;
 
+  /// Which way to divide [space]: side by side once it is both wider
+  /// than it is tall and has room for two columns, stacked otherwise.
+  ///
+  /// Width alone is not enough. A tablet held upright is wider than a
+  /// phone turned landscape — an iPad Air is 820 across — yet its room
+  /// is all in the height, and a queue beside the video there leaves a
+  /// narrow picture over a long empty strip.
+  static Axis axisFor(Size space) =>
+      space.width >= sideBySideWidth && space.width > space.height
+          ? Axis.horizontal
+          : Axis.vertical;
+
+  /// The narrowest [space] that is split side by side. A phone in
+  /// landscape clears it; a small desktop window does not.
+  static const sideBySideWidth = 720.0;
+
   /// The share [first] needs to show a picture of [aspect] at its
   /// natural size — as wide as the pane when stacked, as tall as the
   /// pane when side by side — within [space].

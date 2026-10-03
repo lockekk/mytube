@@ -487,9 +487,10 @@ class _HomePageState extends State<HomePage> {
               ignoring: _locked,
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  // Side by side once there is room for two columns: a
-                  // desktop window, or a phone turned landscape.
-                  final wide = constraints.maxWidth >= _wideBreakpoint;
+                  // Side by side for a landscape screen or window,
+                  // stacked for a portrait one.
+                  final wide = SplitView.axisFor(constraints.biggest) ==
+                      Axis.horizontal;
                   return _fullscreen
                       ? _buildPlayer(expand: true)
                       : wide
@@ -511,10 +512,6 @@ class _HomePageState extends State<HomePage> {
       ),
     );
   }
-
-  /// Width at which the player and the queue sit side by side. A phone
-  /// in landscape clears it; the same phone in portrait does not.
-  static const _wideBreakpoint = 720.0;
 
   Widget _buildPlayer({required bool expand}) => PlayerPane(
         expand: expand,
