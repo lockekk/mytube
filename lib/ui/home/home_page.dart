@@ -374,7 +374,25 @@ class _HomePageState extends State<HomePage> {
       appBar: _fullscreen
           ? null
           : AppBar(
-              title: const Text('MyTube'),
+              // What is playing, by name. The app's own name says
+              // nothing the system does not already show around the
+              // window, so it is only the fallback.
+              title: ListenableBuilder(
+                // The queue too: an item can start playing under its URL
+                // and learn its name a moment later.
+                listenable:
+                    Listenable.merge([services.player, services.queue]),
+                builder: (context, _) {
+                  final current = services.player.current;
+                  return Text(
+                    current != null && current.hasTitle
+                        ? current.title
+                        : 'MyTube',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  );
+                },
+              ),
               actions: [
                 IconButton(
                   tooltip: _adding ? 'Close' : 'Add a link',

@@ -182,6 +182,10 @@ class QueueItem {
   bool needsRefetchFor(PlaybackMode next) =>
       state == ItemState.ready && next == PlaybackMode.video && audioOnlyFile;
 
+  /// True once [title] is the item's real name rather than the URL that
+  /// stands in for it until the metadata arrives.
+  bool get hasTitle => title.trim().isNotEmpty && title != url;
+
   bool get isPlayable => state == ItemState.ready && filePath != null;
 
   /// True when the item can be played *now* even though its file has

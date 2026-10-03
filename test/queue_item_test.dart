@@ -32,6 +32,25 @@ void main() {
     });
   });
 
+  group('hasTitle', () {
+    test('a fresh item is named by its URL, which is no title', () {
+      expect(
+          QueueItem.fresh('https://youtu.be/jNQXAC9IVRw').hasTitle, isFalse);
+    });
+
+    test('the name from the metadata is one', () {
+      final item = QueueItem.fresh('https://youtu.be/jNQXAC9IVRw')
+        ..title = 'Me at the zoo';
+      expect(item.hasTitle, isTrue);
+    });
+
+    test('a blank name is not', () {
+      final item = QueueItem.fresh('https://youtu.be/jNQXAC9IVRw')
+        ..title = '  ';
+      expect(item.hasTitle, isFalse);
+    });
+  });
+
   group('serialization', () {
     test('round-trips every field', () {
       final item = ready(mode: PlaybackMode.audio, audioOnlyFile: true)
