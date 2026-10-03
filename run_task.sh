@@ -71,6 +71,7 @@ TASKS=(
   "macos:run on macOS"
   "android:run on a connected Android device"
   "ios:build and install on an iPhone or iPad (yours, signed by your team)"
+  "ios-ipa:build an ad hoc .ipa for your team's registered iPhones and iPads"
   "apk:build the release APK (arm64)"
   "appimage:build a Linux AppImage"
   "deb:build a Linux .deb package"
@@ -140,6 +141,26 @@ case "${1:-menu}" in
     select_ios_device
     eval "$(scripts/stage_ios_python.sh)"
     flutter run --release -d "$IOS_DEVICE_ID" --device-timeout 30 ${DART_DEFINES[@]+"${DART_DEFINES[@]}"}
+    ;;
+
+  ios-ipa)
+    # For a device that is not on this Mac: the .ipa can be sent, and
+    # installed by dragging it onto the device in Finder. It still needs
+    # Developer Mode on, as `ios` does -- since iOS 16 an ad hoc build
+    # opens without it no more than a development one does.
+    #
+    # It runs only on the devices registered to the team when it was
+    # built -- that list is sealed into it -- so register a new device
+    # on developer.apple.com first, then build. The list is printed at
+    # the end to check against. Not one to attach to a public release:
+    # it opens on none but those devices.
+    eval "$(scripts/stage_ios_python.sh)"
+    flutter build ipa --release --export-method ad-hoc ${DART_DEFINES[@]+"${DART_DEFINES[@]}"}
+    finalize build/ios/ipa/mytube.ipa "ios${VERBOSE_TAG}" ipa arm64
+    profile=$(unzip -p "$OUTPUT_DIR/MyTube_${VERSION}_ios${VERBOSE_TAG}_arm64.ipa" \
+      Payload/Runner.app/embedded.mobileprovision | security cms -D 2>/dev/null)
+    echo "Runs until $(plutil -extract ExpirationDate raw -o - - <<<"$profile"), on:"
+    plutil -extract ProvisionedDevices json -o - - <<<"$profile" | jq -r '.[] | "  " + .'
     ;;
 
   apk)

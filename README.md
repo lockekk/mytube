@@ -93,7 +93,19 @@ build it yourself and install it on your own devices:
 
 It is signed with the team set in the Xcode project, so change
 `DEVELOPMENT_TEAM` (and the `com.lockekk.mytube` bundle and app group
-ids) to your own first. iOS 16 or newer.
+ids) to your own first. iOS 16 or newer, with Developer Mode on
+(Settings → Privacy & Security) and left on, or the app will not open.
+
+For a device you cannot plug in, register its UDID with your team on
+developer.apple.com, then:
+
+```bash
+./run_task.sh ios-ipa    # build/outputs/MyTube_<version>_ios_arm64.ipa
+```
+
+and drag the `.ipa` onto the device in Finder. It runs on the devices
+registered when it was built, which the task lists, until the date it
+prints — about a year; a new build then replaces it, data intact.
 
 iOS lets an app run no other program, so yt-dlp runs on a Python built
 into the app, and it differs from Android in a few ways:
