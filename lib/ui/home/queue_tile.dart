@@ -93,7 +93,11 @@ class QueueTile extends StatelessWidget {
                   ),
                 ),
               ),
-              _StateBadge(item: item, isCurrent: isCurrent),
+              _StateBadge(
+                item: item,
+                isCurrent: isCurrent,
+                isStreaming: isStreaming,
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -231,10 +235,17 @@ class _ProgressLine extends StatelessWidget {
 }
 
 class _StateBadge extends StatelessWidget {
-  const _StateBadge({required this.item, required this.isCurrent});
+  const _StateBadge({
+    required this.item,
+    required this.isCurrent,
+    required this.isStreaming,
+  });
 
   final QueueItem item;
   final bool isCurrent;
+
+  /// Playing from the network while the file is still coming.
+  final bool isStreaming;
 
   @override
   Widget build(BuildContext context) {
@@ -244,8 +255,10 @@ class _StateBadge extends StatelessWidget {
     late final Color color;
     switch (item.state) {
       case ItemState.queued:
-        icon = LucideIcons.clock;
-        color = scheme.outline;
+        // A clock on the row the player is streaming would say it is
+        // waiting its turn when it is the thing you are listening to.
+        icon = isStreaming ? LucideIcons.play : LucideIcons.clock;
+        color = isStreaming ? scheme.primary : scheme.outline;
       case ItemState.downloading:
         icon = LucideIcons.download;
         color = scheme.primary;
@@ -314,6 +327,15 @@ class _Subtitle extends StatelessWidget {
           style: style?.copyWith(color: scheme.primary),
         );
       case ItemState.queued:
+        // The row the player is already streaming has started — asking
+        // for a tap to start it would contradict the transport right
+        // above it. What is still queued is the download, so say that.
+        if (isStreaming) {
+          return Text(
+            'Streaming · download queued',
+            style: style?.copyWith(color: scheme.primary),
+          );
+        }
         return Text(
           // A queued row that can be streamed is not really waiting —
           // it is playable now, and saying so is what makes the feature

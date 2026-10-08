@@ -136,6 +136,23 @@ void main() {
     expect(find.textContaining('tap to start now'), findsOneWidget);
   });
 
+  testWidgets('the row being streamed does not also ask to be started',
+      (tester) async {
+    // The bug this covers: a queued item playing from the network kept
+    // the "tap to start now" nudge, so the row contradicted the
+    // transport above it. What is queued is the download, not the item.
+    await _pump(
+      tester,
+      _item(state: ItemState.queued, withPreview: true),
+      isCurrent: true,
+      isStreaming: true,
+    );
+
+    expect(find.textContaining('tap to start now'), findsNothing);
+    expect(find.textContaining('Streaming'), findsOneWidget);
+    expect(find.textContaining('download queued'), findsOneWidget);
+  });
+
   testWidgets('a queued row with nothing behind it is not tappable',
       (tester) async {
     await _pump(tester, _item(state: ItemState.queued));
