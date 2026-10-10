@@ -424,6 +424,47 @@ class PlayerService extends ChangeNotifier {
   /// unnormalized, which is what it did before any of this existed.
   static const _loudnessGrace = Duration(seconds: 1);
 
+  /// Set by the first open, and shared by every one after it.
+  Future<void>? _audioOutput;
+
+  /// Moves mpv's sound on Android off OpenSL ES and onto an AudioTrack.
+  ///
+  /// media_kit picks OpenSL ES, and an OpenSL ES player that does not
+  /// name a performance mode gets `LATENCY`, which Android defines as
+  /// "no HW or software pre/post processing". The track is routed to the
+  /// FAST|RAW output, the one built for games and instruments, and that
+  /// path skips the phone's own speaker processing — the tuning every
+  /// other media app plays through. On a Pixel 9, at the same media
+  /// volume (-29 dB for both), YouTube went to the deep-buffer output and
+  /// this app went to raw, and it sounded far quieter -- a gap no gain
+  /// applied here could close, since that gain was already being applied.
+  ///
+  /// mpv's AudioTrack output asks for an ordinary media track, so it
+  /// lands where YouTube's does. OpenSL ES stays in the list behind it,
+  /// for a device where the AudioTrack cannot be made at all. Anything
+  /// other than OpenSL ES is left alone: media_kit chooses `null` on old
+  /// emulators whose OpenSL ES is broken, and that is not ours to undo.
+  ///
+  /// Before the first open, because mpv only builds its output when
+  /// there is sound to play; once, because it then stays put.
+  Future<void> _chooseAudioOutput() => _audioOutput ??= () async {
+        if (!Platform.isAndroid) return;
+        final native = player.platform;
+        if (native is! NativePlayer) return;
+        try {
+          final chosen = await native.getProperty('ao');
+          if (chosen != 'opensles') {
+            DebugLogger.log(_tag, 'leaving the audio output at "$chosen"');
+            return;
+          }
+          await native.setProperty('ao', 'audiotrack,opensles');
+          DebugLogger.log(_tag, 'audio output: audiotrack, not opensles');
+        } catch (e) {
+          // OpenSL ES still plays, only quieter.
+          DebugLogger.log(_tag, 'could not change the audio output: $e');
+        }
+      }();
+
   /// Loads [item] and starts playing from its remembered position.
   ///
   /// [autoPlay] false loads and seeks without starting. That is how a
@@ -480,6 +521,7 @@ class PlayerService extends ChangeNotifier {
       // Before the open, not after: mpv resolves the gain as it loads a
       // file, so a value set afterwards would not reach the one just
       // opened. See [_applyLoudness].
+      await _chooseAudioOutput();
       await _awaitLoudness(item);
       await _applyLoudness(item);
       // Opened *at* the resume point rather than seeked to it afterwards.
