@@ -115,6 +115,17 @@ select_ios_device() {
   [[ -n "$IOS_DEVICE_ID" ]] || { echo "No device numbered $pick." >&2; return 1; }
 }
 
+# Stages yt-dlp and the worker for an iOS build (scripts/stage_ios_python.sh)
+# and takes the variables it prints. Captured before the eval rather than
+# inside it: eval of a $(...) that failed still succeeds, so set -e never
+# saw staging fail and the build went on with whatever an earlier run had
+# left in the plugin.
+stage_ios_python() {
+  local staged
+  staged=$(scripts/stage_ios_python.sh)
+  eval "$staged"
+}
+
 usage() {
   echo "Tasks:"
   local i=1
@@ -139,7 +150,7 @@ case "${1:-menu}" in
     # Python half (yt-dlp and the worker in ios/python) is staged first;
     # see scripts/stage_ios_python.sh.
     select_ios_device
-    eval "$(scripts/stage_ios_python.sh)"
+    stage_ios_python
     flutter run --release -d "$IOS_DEVICE_ID" --device-timeout 30 ${DART_DEFINES[@]+"${DART_DEFINES[@]}"}
     ;;
 
@@ -154,7 +165,7 @@ case "${1:-menu}" in
     # on developer.apple.com first, then build. The list is printed at
     # the end to check against. Not one to attach to a public release:
     # it opens on none but those devices.
-    eval "$(scripts/stage_ios_python.sh)"
+    stage_ios_python
     flutter build ipa --release --export-method ad-hoc ${DART_DEFINES[@]+"${DART_DEFINES[@]}"}
     finalize build/ios/ipa/mytube.ipa "ios${VERBOSE_TAG}" ipa arm64
     profile=$(unzip -p "$OUTPUT_DIR/MyTube_${VERSION}_ios${VERBOSE_TAG}_arm64.ipa" \

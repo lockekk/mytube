@@ -18,13 +18,23 @@ SITE="$STAGE/site-packages"
 APP="$STAGE/app"
 PLUGIN="$PWD/third_party/serious_python_darwin/darwin"
 
+python_version=$(sed -n 's/^default_python_version=//p' "$PLUGIN/python_versions.properties")
+
 rm -rf "$STAGE"
 mkdir -p "$SITE" "$APP"
 
 # Everything in requirements.txt is pure Python, so one install serves
 # every architecture. The pod still wants a directory per slice.
-python3 -m pip install --quiet --disable-pip-version-check \
-  --no-deps --only-binary=:all: \
+#
+# Resolved for the CPython the app runs, not for this Mac's: yt-dlp needs
+# 3.10 or newer, and the python3 Xcode puts first on a bare PATH is 3.9.
+# That same version is used to run pip when it is installed (Homebrew
+# names it python3.14), because an old pip checks the running interpreter
+# too, whatever --python-version says.
+PYTHON=python3
+command -v "python$python_version" >/dev/null && PYTHON="python$python_version"
+"$PYTHON" -m pip install --quiet --disable-pip-version-check \
+  --no-deps --only-binary=:all: --python-version "$python_version" \
   --target "$SITE/common" -r ios/python/requirements.txt >&2
 # pip's console scripts and man pages mean nothing inside an app.
 rm -rf "$SITE/common/bin" "$SITE/common/share"
@@ -43,7 +53,6 @@ export SERIOUS_PYTHON_APP="$APP"
 # Flutter skips when nothing in the Podfile changed. Running it here is
 # what gets an edit to ios/python into the very next build. Both scripts
 # are idempotent, and the Python download they start is cached.
-python_version=$(sed -n 's/^default_python_version=//p' "$PLUGIN/python_versions.properties")
 full_version=$(sed -n "s/^${python_version}.full_version=//p" "$PLUGIN/python_versions.properties")
 build_date=$(sed -n 's/^python_build_release_date=//p' "$PLUGIN/python_versions.properties")
 bridge_version=$(sed -n 's/^dart_bridge_version=//p' "$PLUGIN/python_versions.properties")
