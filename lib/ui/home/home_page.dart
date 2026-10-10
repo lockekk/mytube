@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../models/queue_item.dart';
 import '../../services/core/app_services.dart';
@@ -699,7 +699,7 @@ class _QueueList extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(
           AppTheme.gutter, 4, AppTheme.gutter, AppTheme.gutter),
       itemCount: items.length,
-      onReorder: services.queue.reorder,
+      onReorderItem: services.queue.reorder,
       // The tiles carry their own drag handle, so the platform one would
       // be a second affordance for the same gesture.
       buildDefaultDragHandles: false,

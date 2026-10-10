@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -612,7 +612,7 @@ class _AboutFooterState extends State<_AboutFooter> {
           subtitle: Text(_version == null ? '—' : 'Version $_version'),
         ),
         ListTile(
-          leading: const Icon(LucideIcons.github, size: 18),
+          leading: const Icon(LucideIcons.codeXml, size: 18),
           title: const Text('Source code'),
           subtitle: const Text(_repo),
           trailing: const Icon(LucideIcons.externalLink, size: 16),

@@ -40,7 +40,7 @@ Future<void> _pump(
     tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: ReorderableListView(
-          onReorder: (_, _) {},
+          onReorderItem: (_, _) {},
           children: [
             QueueTile(
               key: const ValueKey('tile'),

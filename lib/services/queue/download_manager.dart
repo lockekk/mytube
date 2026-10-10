@@ -467,10 +467,9 @@ class DownloadManager extends ChangeNotifier {
 
   void reorder(int oldIndex, int newIndex) {
     if (oldIndex < 0 || oldIndex >= _items.length) return;
-    // ReorderableListView reports the target index as measured before the
-    // dragged row is lifted out, so a downward move is one too high.
+    // newIndex is where the row lands once it is lifted out, which is
+    // what ReorderableListView's onReorderItem reports.
     var target = newIndex;
-    if (target > oldIndex) target -= 1;
     if (target < 0) target = 0;
     if (target >= _items.length) target = _items.length - 1;
     if (target == oldIndex) return;

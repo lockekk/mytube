@@ -283,7 +283,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
           body: ReorderableListView(
-            onReorder: (_, _) {},
+            onReorderItem: (_, _) {},
             children: [
               QueueTile(
                 key: const ValueKey('tile'),

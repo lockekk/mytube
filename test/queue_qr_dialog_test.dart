@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:mytube/services/share/queue_code.dart';
 import 'package:mytube/ui/transfer/queue_qr_dialog.dart';
 import 'package:qr_flutter/qr_flutter.dart';
