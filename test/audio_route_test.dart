@@ -352,4 +352,66 @@ void main() {
     ));
     expect(pauses, 0);
   });
+
+  group('holding a finished item', () {
+    // A car as Android reports it: one A2DP sink and an SCO pair besides.
+    final carA2dp = _device(id: '3', name: 'Car Audio');
+    final carSco = _device(
+        id: '4', name: 'Car Audio', type: AudioDeviceType.bluetoothSco);
+    final speaker = _device(
+        id: '2', name: 'speaker', type: AudioDeviceType.builtInSpeaker);
+    late int released;
+
+    setUp(() => released = 0);
+
+    test('holds while the car stays, and lets go when it leaves', () async {
+      expect(route.holdFor({carA2dp, carSco, speaker}, () => released++),
+          isTrue);
+      await route.onDevicesChanged(_gone({carSco}));
+      expect(released, 0,
+          reason: 'half a headset dropping is not the car leaving');
+      await route.onDevicesChanged(_gone({carA2dp}));
+      expect(released, 1);
+    });
+
+    test('on the speaker there is nothing to hold for', () {
+      expect(route.holdFor({speaker}, () => released++), isFalse);
+      expect(released, 0);
+    });
+
+    test('a device connecting afterwards lets go at once', () async {
+      route.holdFor({speaker}, () => released++);
+      await route.onDevicesChanged(_back({carA2dp}));
+      expect(released, 1,
+          reason: 'a car connecting the next morning did not see it end');
+    });
+
+    test('so does one connecting beside the car', () async {
+      route.holdFor({carA2dp}, () => released++);
+      await route.onDevicesChanged(
+          _back({_device(id: '9', name: 'WH-1000XM4')}));
+      expect(released, 1);
+    });
+
+    test('a reshuffle of the held car does not let go', () async {
+      route.holdFor({carA2dp}, () => released++);
+      await route.onDevicesChanged(AudioDevicesChangedEvent(
+        devicesRemoved: {carA2dp},
+        devicesAdded: {carA2dp},
+      ));
+      expect(released, 0);
+    });
+
+    test('lets go once, and not at all once cancelled', () async {
+      route.holdFor({carA2dp}, () => released++);
+      await route.onDevicesChanged(_gone({carA2dp}));
+      await route.onDevicesChanged(_back({carA2dp}));
+      expect(released, 1);
+
+      route.holdFor({carA2dp}, () => released++);
+      route.cancelHold();
+      await route.onDevicesChanged(_gone({carA2dp}));
+      expect(released, 1);
+    });
+  });
 }

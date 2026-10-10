@@ -213,6 +213,97 @@ class PlayerService extends ChangeNotifier {
   /// clear itself.
   void Function()? onPlaybackEnded;
 
+  /// True once a finished item is no longer offered to the outside
+  /// world, until something is started.
+  ///
+  /// The item stays loaded, so the app can still show it and play it
+  /// again, but the media session stops carrying it. Leaving it there is
+  /// what put last night's title on a car stereo that connected the next
+  /// morning: Android hides a paused media card after a while, but the
+  /// session behind it lives as long as the process, and the car reads
+  /// the session. A play arriving from outside is refused for the same
+  /// reason -- the car sends one as it connects, and honouring it would
+  /// put the title straight back.
+  ///
+  /// Not at the moment the item finishes, though. Until then it is
+  /// offered like a paused one, so a car's screen or the lock screen can
+  /// play it again -- see [_offerFinished].
+  bool get ended => _finish == _Finish.ended;
+  _Finish _finish = _Finish.none;
+
+  /// Told when the item starts or stops being finished, so that outlives
+  /// the process: the offer does not survive a restart, so an item
+  /// restored finished comes back [ended]. Set by the owner.
+  void Function(bool finished)? onFinishedChanged;
+
+  /// How long a finished item is offered when it finished on the
+  /// device's own speaker, with nothing to wait for the departure of.
+  static const _offerOnSpeaker = Duration(minutes: 10);
+
+  /// Wall-clock time the speaker's offer began, and the check that ends
+  /// it. See [_offerFinished] for why it is not a plain timer.
+  DateTime? _offeredAt;
+  Timer? _offerCheck;
+
+  void _setFinish(_Finish value) {
+    if (_finish == value) return;
+    final wasFinished = _finish != _Finish.none;
+    _finish = value;
+    if (value != _Finish.offered) _stopOffering();
+    final finished = value != _Finish.none;
+    if (finished != wasFinished) onFinishedChanged?.call(finished);
+  }
+
+  /// Keeps the item that just finished on offer for as long as someone
+  /// may still want to play it again from outside the app.
+  ///
+  /// Through a car or headphones, that is until they disconnect: the
+  /// car's screen offers it for the rest of the drive, and leaving lets
+  /// it go. On the device's own speaker it is [_offerOnSpeaker]. A device
+  /// that connects in the meantime ends it either way -- see
+  /// [AudioRoute.holdWhileConnected].
+  ///
+  /// The speaker's limit is checked against the wall clock rather than
+  /// run as a timer. A Dart timer counts only the time the CPU is awake,
+  /// and nothing holds it awake once playback stops: a ten-minute timer
+  /// started at bedtime could still be running in the morning, with the
+  /// notification still up. A check every half minute of awake time
+  /// catches the first moment the phone is up again.
+  Future<void> _offerFinished() async {
+    final heldByDevice = await _route.holdWhileConnected(_withdrawFinished);
+    if (_finish != _Finish.offered) {
+      // Something started while the devices were being listed.
+      _route.cancelHold();
+      return;
+    }
+    if (heldByDevice) return;
+    _offeredAt = DateTime.now();
+    _offerCheck = Timer.periodic(
+        const Duration(seconds: 30), (_) => _checkSpeakerOffer());
+  }
+
+  void _checkSpeakerOffer() {
+    final at = _offeredAt;
+    if (at == null || DateTime.now().difference(at) < _offerOnSpeaker) {
+      return;
+    }
+    _withdrawFinished();
+  }
+
+  void _withdrawFinished() {
+    if (_finish != _Finish.offered) return;
+    DebugLogger.log(_tag, 'no longer offering ${_current?.title}');
+    _setFinish(_Finish.ended);
+    _publish();
+  }
+
+  void _stopOffering() {
+    _offerCheck?.cancel();
+    _offerCheck = null;
+    _offeredAt = null;
+    _route.cancelHold();
+  }
+
   /// Emitted whenever the transport state changes, so the audio_service
   /// handler can mirror it into the media notification.
   final _stateChanges = StreamController<void>.broadcast();
@@ -470,10 +561,14 @@ class PlayerService extends ChangeNotifier {
   /// [autoPlay] false loads and seeks without starting. That is how a
   /// restored session comes back: the item is ready where it was left,
   /// but reopening the app does not start making noise by itself.
+  ///
+  /// [finished] is for that restore too: an item that had played out
+  /// when the app was last closed comes back loaded but [ended].
   Future<void> playItem(
     QueueItem item, {
     bool resume = true,
     bool autoPlay = true,
+    bool finished = false,
   }) async {
     // The file wins whenever there is one: it is the better copy, it
     // cannot expire, and it costs nothing to read.
@@ -493,6 +588,9 @@ class PlayerService extends ChangeNotifier {
     _source = localPath == null ? _Source.stream : _Source.file;
     DebugLogger.log(
         _tag, 'opening ${item.title} from ${_source.name}');
+    // With the item, not after the open: the session publishes as soon
+    // as the item is current, and must not offer an ended one even once.
+    _setFinish(finished ? _Finish.ended : _Finish.none);
     _current = item;
     _videoVisible = item.mode == PlaybackMode.video;
     _position = Duration.zero;
@@ -906,10 +1004,19 @@ class PlayerService extends ChangeNotifier {
   /// the user has blocked is refused here: a car stereo pressing play
   /// as it connects is the device asking, not the person.
   Future<void> play({bool fromSession = false}) async {
+    // The speaker's offer may have run out while the CPU slept, with
+    // nothing awake to notice. This play is the first to ask.
+    if (fromSession) _checkSpeakerOffer();
+    if (fromSession && ended) {
+      DebugLogger.log(_tag, 'refused a play from outside: '
+          '${_current?.title} has finished');
+      return;
+    }
     if (fromSession && !_route.allowsPlayFromSession()) {
       DebugLogger.log(_tag, 'refused a play from a blocked device');
       return;
     }
+    _setFinish(_Finish.none);
     _pausedByInterruption = false;
     await _focus.take();
     // A no-op once the watch from the constructor has taken. It is
@@ -1026,6 +1133,7 @@ class PlayerService extends ChangeNotifier {
     await stop();
     await player.stop();
     _current = null;
+    _setFinish(_Finish.none);
     _source = _Source.none;
     _cancelStreamWatchdog();
     _videoVisible = true;
@@ -1091,6 +1199,8 @@ class PlayerService extends ChangeNotifier {
       // starts by hand.
       _releaseWakelock();
       unawaited(_focus.release());
+      _setFinish(_Finish.offered);
+      unawaited(_offerFinished());
       onPlaybackEnded?.call();
       _publish();
       return;
@@ -1163,6 +1273,7 @@ class PlayerService extends ChangeNotifier {
   Future<void> forget(String id) async {
     if (_current?.id != id) return;
     _current = null;
+    _setFinish(_Finish.none);
     _source = _Source.none;
     _cancelStreamWatchdog();
     _videoTrackOn = null;
@@ -1179,6 +1290,7 @@ class PlayerService extends ChangeNotifier {
       unawaited(sub.cancel());
     }
     _cancelStreamWatchdog();
+    _offerCheck?.cancel();
     _publishTimer?.cancel();
     unawaited(_stateChanges.close());
     _route.dispose();
@@ -1187,6 +1299,20 @@ class PlayerService extends ChangeNotifier {
     unawaited(player.dispose());
     super.dispose();
   }
+}
+
+/// Where the loaded item stands on having finished. See
+/// [PlayerService.ended].
+enum _Finish {
+  /// Not finished, or started again since.
+  none,
+
+  /// Played to its end with nothing after it, and still offered to the
+  /// outside world for playing again.
+  offered,
+
+  /// Finished, and no longer offered.
+  ended,
 }
 
 /// What the player has open for the current item.

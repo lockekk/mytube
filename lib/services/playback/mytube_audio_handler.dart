@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 
@@ -39,6 +40,18 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
   /// Everything the notification actually shows, so a change to any of
   /// it is re-published and nothing else is.
   String? _lastDescription;
+
+  /// What the session is told when there is nothing to show.
+  ///
+  /// On Android an empty item, not null. audio_service drops a null on
+  /// the floor, and Android keeps a session's metadata after its
+  /// notification has gone, so the last title stayed on offer to
+  /// anything that reads the session rather than the shade -- a car
+  /// stereo, connecting the morning after. An empty one overwrites it.
+  /// iOS needs nothing: stopping the service clears Now Playing there,
+  /// and an empty item landing after that would bring back a blank one.
+  static final MediaItem? _nothing =
+      Platform.isAndroid ? const MediaItem(id: '', title: '') : null;
 
   @override
   Future<void> play() {
@@ -90,7 +103,9 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   void _publish() {
-    final item = _player.current;
+    // An ended item is still loaded, but not something to offer: see
+    // [PlayerService.ended].
+    final item = _player.ended ? null : _player.current;
 
     // Re-publishing an unchanged MediaItem makes the notification
     // flicker, so push only when something shown in it differs. Keying
@@ -104,7 +119,7 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
     if (description != _lastDescription) {
       _lastDescription = description;
       mediaItem.add(item == null
-          ? null
+          ? _nothing
           : MediaItem(
               id: item.id,
               title: item.title,
@@ -141,7 +156,11 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   AudioProcessingState get _processingState {
-    if (_player.current == null) return AudioProcessingState.idle;
+    // Idle is what stops the service: audio_service takes the
+    // notification down and lets the session go inactive.
+    if (_player.current == null || _player.ended) {
+      return AudioProcessingState.idle;
+    }
     if (_player.buffering) return AudioProcessingState.buffering;
     return AudioProcessingState.ready;
   }

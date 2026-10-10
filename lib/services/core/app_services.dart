@@ -116,6 +116,8 @@ class AppServices {
     player
       ..stopAtItemEnd = (() => services.sleepTimer.stopAtItemEnd)
       ..onPlaybackEnded = services.sleepTimer.onPlaybackEnded
+      ..onFinishedChanged = ((finished) =>
+          unawaited(settings.setLastPlayedFinished(finished)))
       ..onCurrentChanged = ((id) {
         // The queue orders itself around the playhead: a shared link is
         // inserted after this item, and downloads run from it outwards.
@@ -209,7 +211,11 @@ class AppServices {
         (i) => i.id == id && i.isPlayable,
         orElse: () => throw StateError('gone'),
       );
-      await player.playItem(item, autoPlay: false);
+      await player.playItem(
+        item,
+        autoPlay: false,
+        finished: settings.lastPlayedFinished,
+      );
     } catch (e) {
       // Removed since, or its file was cleared from storage.
       DebugLogger.log('AppServices', 'nothing to restore for $id: $e');

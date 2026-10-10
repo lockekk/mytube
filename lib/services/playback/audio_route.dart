@@ -170,6 +170,12 @@ class AudioRoute {
   /// news that it had connected.
   DateTime? _sessionPlayedAt;
 
+  /// The listening devices a hold was taken on, those of them still
+  /// connected, and what to call when it lets go. See [holdWhileConnected].
+  Set<String>? _held;
+  Set<String> _heldLeft = const {};
+  void Function()? _onHoldReleased;
+
   /// Starts watching. Cheap to call again; the first call wins.
   ///
   /// Called when playback starts rather than at startup, because until
@@ -231,6 +237,63 @@ class AudioRoute {
     _left = const {};
   }
 
+  /// Calls [released] once the listening devices connected now -- a car,
+  /// headphones -- have all gone, or once another one connects.
+  ///
+  /// For a finished item, which stays on offer to whatever the person is
+  /// listening through, so a car's screen can play it again, and is let
+  /// go when they leave. A device connecting afterwards lets go at once:
+  /// it did not see the item finish, and a car that connects the next
+  /// morning is exactly who should not be shown it.
+  ///
+  /// Returns whether any such device was connected. None means the sound
+  /// was on the device's own speaker, where only an arrival lets go, and
+  /// the caller decides how long to wait otherwise.
+  Future<bool> holdWhileConnected(void Function() released) async {
+    var connected = const <AudioDevice>{};
+    try {
+      final session = await AudioSession.instance;
+      connected = await session.getDevices(includeInputs: false);
+    } catch (e) {
+      DebugLogger.log(_tag, 'could not list the audio devices: $e');
+    }
+    return holdFor(connected, released);
+  }
+
+  @visibleForTesting
+  bool holdFor(Set<AudioDevice> connected, void Function() released) {
+    final held = _headphonesIn(connected);
+    _held = held;
+    _heldLeft = held;
+    _onHoldReleased = released;
+    if (held.isNotEmpty) {
+      DebugLogger.log(_tag, 'holding on while ${held.join(', ')} stays');
+    }
+    return held.isNotEmpty;
+  }
+
+  /// Drops a hold without calling it: something else ended it first.
+  void cancelHold() {
+    _held = null;
+    _heldLeft = const {};
+    _onHoldReleased = null;
+  }
+
+  void _checkHold(Set<String> gone, Set<String> back) {
+    final held = _held;
+    if (held == null) return;
+    final arrived = back.difference(held);
+    _heldLeft = _heldLeft.difference(gone);
+    final left = held.isNotEmpty && _heldLeft.isEmpty;
+    if (arrived.isEmpty && !left) return;
+    DebugLogger.log(_tag, arrived.isNotEmpty
+        ? 'letting go: ${arrived.join(', ')} connected'
+        : 'letting go: ${held.join(', ')} went away');
+    final released = _onHoldReleased;
+    cancelHold();
+    released?.call();
+  }
+
   /// The route just fell back to the speaker. Which device left comes
   /// separately, if it comes at all.
   @visibleForTesting
@@ -247,6 +310,7 @@ class AudioRoute {
     // A device reported as leaving and arriving in the same breath never
     // really went: that is Android reshuffling a route it is keeping.
     gone.removeAll(back);
+    _checkHold(gone, back);
     _noteArrivals(event.devicesAdded);
     if (gone.isNotEmpty) await _unplugged(gone);
     if (back.isNotEmpty) _replugged(back);

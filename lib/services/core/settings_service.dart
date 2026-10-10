@@ -90,6 +90,7 @@ class SettingsService extends ChangeNotifier {
   static const _kDownloadWifi = 'downloadChoiceWifi';
   static const _kDownloadCellular = 'downloadChoiceCellular';
   static const _kLastPlayedId = 'lastPlayedId';
+  static const _kLastPlayedFinished = 'lastPlayedFinished';
   static const _kAutoPlayNext = 'autoPlayNext';
   static const _kAutoUpdateYtdlp = 'autoUpdateYtdlp';
   static const _kThemeMode = 'themeMode';
@@ -116,6 +117,7 @@ class SettingsService extends ChangeNotifier {
   DownloadChoice _downloadWifi = DownloadChoice.best;
   DownloadChoice _downloadCellular = DownloadChoice.audioOnly;
   String? _lastPlayedId;
+  bool _lastPlayedFinished = false;
   bool _autoPlayNext = true;
   bool _autoUpdateYtdlp = true;
   ThemeMode _themeMode = ThemeMode.system;
@@ -188,6 +190,10 @@ class SettingsService extends ChangeNotifier {
   /// even when [resumeLastPlayed] is off, so turning it back on does
   /// not need something to be played first.
   String? get lastPlayedId => _lastPlayedId;
+
+  /// Whether [lastPlayedId] played to its end with nothing after it.
+  /// See [PlayerService.ended].
+  bool get lastPlayedFinished => _lastPlayedFinished;
 
   bool get autoPlayNext => _autoPlayNext;
 
@@ -309,6 +315,7 @@ class SettingsService extends ChangeNotifier {
     _splitSideBySide = _readSplit(prefs, _kSplitSideBySide);
     _resumeLastPlayed = prefs.getBool(_kResumeLast) ?? true;
     _lastPlayedId = prefs.getString(_kLastPlayedId);
+    _lastPlayedFinished = prefs.getBool(_kLastPlayedFinished) ?? false;
     _autoPlayNext = prefs.getBool(_kAutoPlayNext) ?? true;
     _autoUpdateYtdlp = prefs.getBool(_kAutoUpdateYtdlp) ?? true;
     _darkOnSleepTimer = prefs.getBool(_kDarkOnSleepTimer) ?? true;
@@ -421,6 +428,12 @@ class SettingsService extends ChangeNotifier {
     } else {
       await _prefs?.setString(_kLastPlayedId, id);
     }
+  }
+
+  Future<void> setLastPlayedFinished(bool value) async {
+    if (_lastPlayedFinished == value) return;
+    _lastPlayedFinished = value;
+    await _prefs?.setBool(_kLastPlayedFinished, value);
   }
 
   /// Dragged constantly while the handle moves, so this notifies but

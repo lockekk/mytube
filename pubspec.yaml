@@ -16,8 +16,11 @@ dependencies:
   media_kit_video: ^2.0.1
   media_kit_libs_video: ^1.0.7
 
-  # Background audio + media notification / lock-screen controls.
-  audio_service: ^0.18.18
+  # Background audio + media notification / lock-screen controls. A
+  # copy of 0.18.19 whose stop() really leaves the foreground on Android
+  # -- see third_party/audio_service/VENDORED.md.
+  audio_service:
+    path: third_party/audio_service
 
   # Audio focus, so starting playback stops whatever else is playing.
   # mpv asks Android for nothing on its own.
