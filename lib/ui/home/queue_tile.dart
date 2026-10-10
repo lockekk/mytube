@@ -505,20 +505,13 @@ class _Menu extends StatelessWidget {
         // came down wrong — and the only one of these that deletes
         // something, so it sits with the other destructive entry.
         if (item.canRestart)
-          PopupMenuItem(
+          const PopupMenuItem(
             value: _MenuAction.restart,
             child: ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              leading: const Icon(LucideIcons.refreshCw, size: 16),
-              title: const Text('Restart'),
-              subtitle: Text(
-                item.filePath != null
-                    // Worth spelling out: the row says "ready", and this
-                    // is the tap that makes it not ready again.
-                    ? 'Deletes the file and fetches it again'
-                    : 'Starts the download over',
-              ),
+              leading: Icon(LucideIcons.refreshCw, size: 16),
+              title: Text('Restart'),
             ),
           ),
         const PopupMenuItem(

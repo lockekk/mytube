@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mytube/models/queue_item.dart';
+import 'package:mytube/services/core/settings_service.dart';
 import 'package:mytube/services/queue/download_manager.dart';
 import 'package:mytube/services/ytdlp/ytdlp_backend.dart';
 import 'package:mytube/ui/home/queue_tile.dart';
@@ -14,6 +15,10 @@ import 'package:mytube/ui/home/queue_tile.dart';
 /// restart can be aimed at a run that is genuinely still going.
 class _FakeBackend implements YtdlpBackend {
   var downloadCalls = 0;
+
+  /// What each download was asked for, in order.
+  final modes = <PlaybackMode>[];
+  final qualities = <DownloadQuality>[];
   var previewCalls = 0;
   var cancels = 0;
 
@@ -62,6 +67,8 @@ class _FakeBackend implements YtdlpBackend {
     void Function(YtdlpProgress)? onProgress,
   }) {
     downloadCalls++;
+    modes.add(mode);
+    qualities.add(quality);
     if (failing) {
       return YtdlpDownload(
         done: Future.error(const YtdlpException('network blipped')),
@@ -202,6 +209,46 @@ void main() {
       expect(file.existsSync(), isFalse, reason: 'the old file is deleted');
     });
 
+    test('fetches at the tier for the connection in use now', () async {
+      final backend = _FakeBackend();
+      final queue = await queueWith(backend);
+      // On mobile data, set to audio only, as the app would arm it.
+      await queue.applyDownloadChoice(DownloadChoice.audioOnly);
+
+      await queue.add(_url);
+      final item = queue.items.single..mode = PlaybackMode.audio;
+      await _until(() => backend.pending.isNotEmpty);
+      backend.pending.first();
+      await _until(() => item.state == ItemState.ready);
+
+      // Back on Wi-Fi. A finished file is kept, whatever the tier says.
+      await queue.applyDownloadChoice(DownloadChoice.p720);
+      expect(item.mode, PlaybackMode.audio);
+
+      await queue.restart(item.id);
+      await _until(() => backend.downloadCalls == 2);
+
+      expect(item.mode, PlaybackMode.video);
+      expect(backend.modes.last, PlaybackMode.video);
+      expect(backend.qualities.last, DownloadQuality.small);
+    });
+
+    test('drops a mode set by hand, since the row starts over', () async {
+      final backend = _FakeBackend();
+      final queue = await queueWith(backend);
+      await queue.applyDownloadChoice(DownloadChoice.best);
+
+      await queue.add(_url);
+      final item = queue.items.single;
+      await queue.setMode(item.id, PlaybackMode.audio);
+      expect(item.modePinned, isTrue);
+
+      await queue.restart(item.id);
+
+      expect(item.modePinned, isFalse);
+      expect(item.mode, PlaybackMode.video);
+    });
+
     test('cancels the wait between automatic retries', () async {
       final backend = _FakeBackend()..failing = true;
       // Long enough that the wait is still on when the restart lands.
@@ -327,14 +374,12 @@ void main() {
       expect(restarted, isTrue);
     });
 
-    testWidgets('says what it costs a finished row', (tester) async {
-      // The row reads "ready"; the tap is what makes it not ready, and
-      // that is worth saying before the file is gone.
+    testWidgets('is a plain entry on a finished row', (tester) async {
       await showMenu(tester, row(ItemState.ready, filePath: '/tmp/a.mp4'));
 
-      expect(find.text('Restart'), findsOneWidget);
-      expect(find.text('Deletes the file and fetches it again'),
-          findsOneWidget);
+      final entry = tester.widget<ListTile>(find.ancestor(
+          of: find.text('Restart'), matching: find.byType(ListTile)));
+      expect(entry.subtitle, isNull);
     });
 
     testWidgets('stays out of the way of a row with nothing to discard',

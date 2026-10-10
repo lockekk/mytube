@@ -574,6 +574,12 @@ class DownloadManager extends ChangeNotifier {
   /// process, the wait before the next one, the partial or finished
   /// file, the resolved stream, the resume position.
   ///
+  /// And the choice of what to fetch goes with them. The row takes the
+  /// tier for the connection in use, as a link shared now would, rather
+  /// than the mode it was last fetched in -- which may have been picked
+  /// on another connection, or by hand. The quality follows by itself:
+  /// it is read as each download starts.
+  ///
   /// The caller is expected to have unloaded the item from the player
   /// first if it was holding it — the file underneath is deleted here.
   Future<void> restart(String id) async {
@@ -600,6 +606,8 @@ class DownloadManager extends ChangeNotifier {
       ..audioPath = null
       ..fileSizeBytes = null
       ..audioOnlyFile = false
+      ..mode = downloadChoice.mode
+      ..modePinned = false
       ..positionSeconds = 0
       ..progress = 0
       ..preview = null
