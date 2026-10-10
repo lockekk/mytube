@@ -237,6 +237,16 @@ class QueueItem {
     return url;
   }
 
+  /// This video on YouTube from the point playback here has reached, or
+  /// null when it is not a YouTube video. For handing it over to the
+  /// YouTube app, which starts a watch link at its `t`.
+  String? get youtubeResumeUrl {
+    final id = YoutubeUrl.videoIdOf(shareUrl);
+    if (id == null) return null;
+    final watch = YoutubeUrl.watchUrl(id);
+    return positionSeconds > 0 ? '$watch&t=${positionSeconds}s' : watch;
+  }
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'url': url,

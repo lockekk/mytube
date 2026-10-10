@@ -34,6 +34,7 @@ class MainActivity : AudioServiceActivity() {
     private var ytdlp: YtdlpPlugin? = null
     private var bluetooth: BluetoothPlugin? = null
     private var share: SharePlugin? = null
+    private var youtube: YoutubeAppPlugin? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -103,6 +104,14 @@ class MainActivity : AudioServiceActivity() {
             }
         } catch (e: Throwable) {
             Log.e(TAG, "failed to register the share bridge", e)
+            null
+        }
+        // The activity, not the application context: it starts YouTube's
+        // activity, and an activity can do that without a new task.
+        youtube = try {
+            YoutubeAppPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
+        } catch (e: Throwable) {
+            Log.e(TAG, "failed to register the youtube bridge", e)
             null
         }
     }
@@ -200,6 +209,8 @@ class MainActivity : AudioServiceActivity() {
         bluetooth = null
         share?.dispose()
         share = null
+        youtube?.dispose()
+        youtube = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 }

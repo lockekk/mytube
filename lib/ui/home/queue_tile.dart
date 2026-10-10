@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../models/queue_item.dart';
 import '../../services/queue/retry_policy.dart';
+import '../../services/share/youtube_app.dart';
 import '../../services/storage/storage_service.dart';
 import '../theme/app_theme.dart';
 
@@ -391,7 +392,7 @@ class _Subtitle extends StatelessWidget {
   }
 }
 
-enum _MenuAction { play, mode, copyLink, details, restart, remove }
+enum _MenuAction { play, mode, copyLink, youtube, details, restart, remove }
 
 class _Menu extends StatelessWidget {
   const _Menu({
@@ -425,6 +426,8 @@ class _Menu extends StatelessWidget {
                 : PlaybackMode.video);
           case _MenuAction.copyLink:
             unawaited(_copyLink(context, item));
+          case _MenuAction.youtube:
+            unawaited(_openInYoutube(context, item));
           case _MenuAction.details:
             _showError(context, item);
           case _MenuAction.restart:
@@ -487,6 +490,18 @@ class _Menu extends StatelessWidget {
             title: Text('Copy link'),
           ),
         ),
+        // Where this one is a YouTube video: the same video in the
+        // YouTube app, from where it has got to here.
+        if (item.youtubeResumeUrl != null)
+          const PopupMenuItem(
+            value: _MenuAction.youtube,
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(LucideIcons.externalLink, size: 16),
+              title: Text('YouTube'),
+            ),
+          ),
         // Retry lives on the row itself; the menu keeps the full error,
         // which the one line under the title can only hint at.
         if (item.state == ItemState.failed)
@@ -539,6 +554,20 @@ Future<void> _copyLink(BuildContext context, QueueItem item) async {
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(const SnackBar(content: Text('Link copied')));
+}
+
+/// Opens the item in the YouTube app, at the point it has reached here.
+///
+/// Nothing is paused first. YouTube takes the audio focus as it starts
+/// playing, and losing it pauses this app as any other app would.
+Future<void> _openInYoutube(BuildContext context, QueueItem item) async {
+  final url = item.youtubeResumeUrl;
+  if (url == null) return;
+  final messenger = ScaffoldMessenger.of(context);
+  if (await YoutubeApp.open(url)) return;
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(const SnackBar(content: Text('Could not open YouTube')));
 }
 
 /// The whole failure text, which the row can only ever show one line of.

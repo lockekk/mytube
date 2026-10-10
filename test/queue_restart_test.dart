@@ -324,42 +324,42 @@ void main() {
     });
   });
 
-  group('the restart entry', () {
-    Future<void> showMenu(WidgetTester tester, QueueItem item,
-        {VoidCallback? onRestart}) async {
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-          body: ReorderableListView(
-            onReorderItem: (_, _) {},
-            children: [
-              QueueTile(
-                key: const ValueKey('tile'),
-                item: item,
-                index: 0,
-                isCurrent: false,
-                onPlay: () {},
-                onRemove: () {},
-                onRetry: () {},
-                onRestart: onRestart ?? () {},
-                onSelectMode: (_) {},
-              ),
-            ],
-          ),
+  Future<void> showMenu(WidgetTester tester, QueueItem item,
+      {VoidCallback? onRestart}) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ReorderableListView(
+          onReorderItem: (_, _) {},
+          children: [
+            QueueTile(
+              key: const ValueKey('tile'),
+              item: item,
+              index: 0,
+              isCurrent: false,
+              onPlay: () {},
+              onRemove: () {},
+              onRetry: () {},
+              onRestart: onRestart ?? () {},
+              onSelectMode: (_) {},
+            ),
+          ],
         ),
-      ));
-      await tester.tap(find.byIcon(Icons.more_vert));
-      await tester.pumpAndSettle();
-    }
+      ),
+    ));
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+  }
 
-    QueueItem row(ItemState state, {String? filePath}) => QueueItem(
-          id: 'a',
-          url: _url,
-          title: 'Me at the zoo',
-          addedAt: DateTime(2026),
-          state: state,
-          filePath: filePath,
-        );
+  QueueItem row(ItemState state, {String? filePath}) => QueueItem(
+        id: 'a',
+        url: _url,
+        title: 'Me at the zoo',
+        addedAt: DateTime(2026),
+        state: state,
+        filePath: filePath,
+      );
 
+  group('the restart entry', () {
     testWidgets('reaches the caller', (tester) async {
       var restarted = false;
       // A failed row rather than a downloading one: the progress line on
@@ -389,6 +389,28 @@ void main() {
       expect(find.text('Restart'), findsNothing);
       // The rest of the menu is untouched by its absence.
       expect(find.text('Remove'), findsOneWidget);
+    });
+  });
+
+  group('the YouTube entry', () {
+    testWidgets('is there for a YouTube video only', (tester) async {
+      await showMenu(tester, row(ItemState.failed));
+      expect(find.text('YouTube'), findsOneWidget);
+
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
+
+      await showMenu(
+          tester,
+          QueueItem(
+            id: 'b',
+            url: 'https://www.tiktok.com/@someone/video/7300000000000000000',
+            title: 'A TikTok',
+            addedAt: DateTime(2026),
+            state: ItemState.failed,
+          ));
+      expect(find.text('YouTube'), findsNothing);
+      expect(find.text('Copy link'), findsOneWidget);
     });
   });
 }

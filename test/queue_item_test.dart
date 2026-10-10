@@ -103,4 +103,33 @@ void main() {
       expect(restored.positionSeconds, 0);
     });
   });
+
+  group('youtubeResumeUrl', () {
+    QueueItem at(String url, {int seconds = 0}) => QueueItem(
+          id: 'a',
+          url: url,
+          title: 'A video',
+          addedAt: DateTime(2026),
+          positionSeconds: seconds,
+        );
+
+    test('starts from the beginning when nothing has played', () {
+      expect(at('https://www.youtube.com/watch?v=jNQXAC9IVRw').youtubeResumeUrl,
+          'https://www.youtube.com/watch?v=jNQXAC9IVRw');
+    });
+
+    test('carries on from where playback has reached', () {
+      expect(
+          at('https://youtu.be/jNQXAC9IVRw?si=tracking', seconds: 95)
+              .youtubeResumeUrl,
+          'https://www.youtube.com/watch?v=jNQXAC9IVRw&t=95s');
+    });
+
+    test('is null for a video from another site', () {
+      expect(
+          at('https://www.tiktok.com/@someone/video/7300000000000000000')
+              .youtubeResumeUrl,
+          isNull);
+    });
+  });
 }
