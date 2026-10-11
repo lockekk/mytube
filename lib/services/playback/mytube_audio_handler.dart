@@ -39,7 +39,14 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
 
   /// Everything the notification actually shows, so a change to any of
   /// it is re-published and nothing else is.
+  ///
+  /// Cleared when the session may have been emptied behind the app's
+  /// back, since nothing reports that it has — see [_publish].
   String? _lastDescription;
+
+  /// Whether the state last published said playback was running. Only
+  /// the rising edge is wanted: see [_publish].
+  bool _lastPlaying = false;
 
   /// What the session is told when there is nothing to show.
   ///
@@ -106,6 +113,33 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
     // An ended item is still loaded, but not something to offer: see
     // [PlayerService.ended].
     final item = _player.ended ? null : _player.current;
+
+    // Starting playback says what is loaded again, changed or not.
+    //
+    // Nothing tells Dart that the media session has been rebuilt, and a
+    // new one carries no metadata: the Stop control — the notification,
+    // the lock screen, or a car sending AVRCP STOP as it shuts down —
+    // takes the service down, and a stopped service is destroyed the
+    // moment the activity unbinds. What binds one in its place is the
+    // app being opened again, and it comes up empty.
+    //
+    // [playbackState] below is pushed every time, so it puts itself
+    // right on the first state change after that. The item was pushed
+    // only when it differed from the last one *sent*, which the new
+    // session never received — so a car got an active session with
+    // working controls and no title at all. Playing is the edge
+    // audio_service itself takes the foreground and reactivates the
+    // session on, which makes it both the moment the loss is repaired
+    // and the only moment it matters.
+    //
+    // Deliberately the edge and not every publish while playing: that
+    // would re-post the notification on every buffering change and
+    // duration arriving, which is the flicker the key below exists to
+    // stop. On the edge it costs one extra post of a notification that
+    // audio_service rebuilds there anyway.
+    final playing = _player.playing;
+    if (playing && !_lastPlaying) _lastDescription = null;
+    _lastPlaying = playing;
 
     // Re-publishing an unchanged MediaItem makes the notification
     // flicker, so push only when something shown in it differs. Keying
