@@ -164,9 +164,11 @@ case "${1:-menu}" in
     # built -- that list is sealed into it -- so register a new device
     # on developer.apple.com first, then build. The list is printed at
     # the end to check against. Not one to attach to a public release:
-    # it opens on none but those devices.
+    # it opens on none but those devices, and its signature names the
+    # account holder -- so it goes to build/private, not build/outputs.
     stage_ios_python
     flutter build ipa --release --export-method ad-hoc ${DART_DEFINES[@]+"${DART_DEFINES[@]}"}
+    OUTPUT_DIR="build/private"
     finalize build/ios/ipa/mytube.ipa "ios${VERBOSE_TAG}" ipa arm64
     profile=$(unzip -p "$OUTPUT_DIR/MyTube_${VERSION}_ios${VERBOSE_TAG}_arm64.ipa" \
       Payload/Runner.app/embedded.mobileprovision | security cms -D 2>/dev/null)

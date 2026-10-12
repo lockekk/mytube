@@ -100,7 +100,7 @@ For a device you cannot plug in, register its UDID with your team on
 developer.apple.com, then:
 
 ```bash
-./run_task.sh ios-ipa    # build/outputs/MyTube_<version>_ios_arm64.ipa
+./run_task.sh ios-ipa    # build/private/MyTube_<version>_ios_arm64.ipa
 ```
 
 and drag the `.ipa` onto the device in Finder. It runs on the devices
