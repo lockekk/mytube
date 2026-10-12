@@ -50,8 +50,8 @@ dependencies:
   qr: ^3.0.2
   qr_flutter: ^4.1.0
 
-  # Scanning the same code back in. CameraX + ML Kit on Android.
-  mobile_scanner: ^7.2.0
+  camera: ^0.12.1
+  zxing2: ^0.2.4
 
   # Telling Wi-Fi from cellular, so streaming a video before its download
   # lands can be held back on a metered connection.

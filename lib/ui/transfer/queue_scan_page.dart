@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../services/queue/download_manager.dart';
+import '../../services/share/qr_reader.dart';
 import '../../services/share/queue_code.dart';
 import '../theme/app_theme.dart';
 
@@ -40,22 +42,14 @@ class QueueScanPage extends StatefulWidget {
   State<QueueScanPage> createState() => _QueueScanPageState();
 }
 
-class _QueueScanPageState extends State<QueueScanPage> {
-  final _controller = MobileScannerController(
-    // Only QR. Left to itself the scanner reads every barcode format it
-    // knows, which is work done on every frame for formats this will
-    // never accept.
-    formats: const [BarcodeFormat.qrCode],
-    // Android defaults to 640×480, which is not enough for these. A code
-    // holding eighty videos is 117 modules across, so at that resolution
-    // a module lands on four pixels only when the code fills the frame
-    // edge to edge — and it never quite does. 1080p is what makes
-    // scanning from arm's length work.
-    cameraResolution: const Size(1920, 1080),
-    // The codes are being read off a screen a foot or two away, which is
-    // near the close limit of a phone's fixed wide lens.
-    autoZoom: true,
-  );
+class _QueueScanPageState extends State<QueueScanPage>
+    with WidgetsBindingObserver {
+  CameraController? _camera;
+  _CameraProblem? _problem;
+
+  /// The camera was let go because the app went to the background, and is
+  /// taken back when it returns.
+  bool _pausedByApp = false;
 
   final _scan = QueueCodeScan();
 
@@ -68,27 +62,113 @@ class _QueueScanPageState extends State<QueueScanPage> {
   /// appearing to hang.
   bool _sawForeignCode = false;
 
+  bool _reading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_startCamera());
+  }
+
   @override
   void dispose() {
-    _controller.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_camera?.dispose());
     super.dispose();
   }
 
-  void _onDetect(BarcodeCapture capture) {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final camera = _camera;
+    if (state == AppLifecycleState.inactive &&
+        camera != null &&
+        camera.value.isInitialized) {
+      _pausedByApp = true;
+      unawaited(_stopCamera());
+    } else if (state == AppLifecycleState.resumed && _pausedByApp) {
+      _pausedByApp = false;
+      unawaited(_startCamera());
+    }
+  }
+
+  Future<void> _startCamera() async {
+    CameraController? camera;
+    try {
+      final cameras = await availableCameras();
+      final lens = cameras
+              .where((c) => c.lensDirection == CameraLensDirection.back)
+              .firstOrNull ??
+          cameras.firstOrNull;
+      if (lens == null) {
+        if (mounted) setState(() => _problem = _CameraProblem.none);
+        return;
+      }
+      camera = CameraController(
+        lens,
+        // 640×480 is not enough for these. A code holding eighty videos is
+        // 117 modules across, so at that resolution a module lands on four
+        // pixels only when the code fills the frame edge to edge — and it
+        // never quite does. 1080p is what makes scanning from arm's length
+        // work.
+        ResolutionPreset.veryHigh,
+        enableAudio: false,
+        imageFormatGroup: ImageFormatGroup.yuv420,
+      );
+      _camera = camera;
+      await camera.initialize();
+      if (!mounted || _camera != camera) return;
+      await camera.startImageStream(_onFrame);
+      if (mounted) setState(() {});
+    } on CameraException catch (e) {
+      if (_camera == camera) _camera = null;
+      await camera?.dispose();
+      if (!mounted) return;
+      setState(() => _problem = e.code.startsWith('CameraAccess')
+          ? _CameraProblem.denied
+          : _CameraProblem.failed);
+    }
+  }
+
+  Future<void> _stopCamera() async {
+    final camera = _camera;
+    _camera = null;
+    if (mounted) setState(() {});
+    await camera?.dispose();
+  }
+
+  void _retry() {
+    setState(() => _problem = null);
+    unawaited(_startCamera());
+  }
+
+  void _onFrame(CameraImage image) {
+    if (_reading || _done) return;
+    _reading = true;
+    final luma = image.planes.first;
+    unawaited(_read(luma.bytes, image.width, image.height, luma.bytesPerRow));
+  }
+
+  Future<void> _read(
+    Uint8List luma,
+    int width,
+    int height,
+    int bytesPerRow,
+  ) async {
+    try {
+      final text = await readQrInBackground(luma, width, height, bytesPerRow);
+      if (text != null && mounted) _onRead(text);
+    } finally {
+      _reading = false;
+    }
+  }
+
+  void _onRead(String raw) {
     if (_done) return;
 
-    var progressed = false;
-    var foreign = false;
-    for (final barcode in capture.barcodes) {
-      final raw = barcode.rawValue;
-      if (raw == null) continue;
-      final part = QueueCode.decode(raw);
-      if (part == null) {
-        foreign = true;
-        continue;
-      }
-      if (_scan.add(part)) progressed = true;
-    }
+    final part = QueueCode.decode(raw);
+    final foreign = part == null;
+    final progressed = part != null && _scan.add(part);
 
     // A code already scanned is the normal case — the camera reads
     // whatever is in front of it several times a second — and rebuilding
@@ -107,7 +187,7 @@ class _QueueScanPageState extends State<QueueScanPage> {
   Future<void> _finish() async {
     // Awaited, so that restarting the camera on a cancelled choice
     // cannot race the stop and be refused as an already-running one.
-    await _controller.stop();
+    await _stopCamera();
     if (mounted) await _askWhereItGoes();
   }
 
@@ -126,7 +206,7 @@ class _QueueScanPageState extends State<QueueScanPage> {
       // are still held, so restarting the camera puts them right back
       // where they were.
       setState(() => _done = false);
-      await _controller.start();
+      await _startCamera();
       return;
     }
     Navigator.of(context).pop(
@@ -136,6 +216,8 @@ class _QueueScanPageState extends State<QueueScanPage> {
 
   @override
   Widget build(BuildContext context) {
+    final camera = _camera;
+    final problem = _problem;
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -146,14 +228,10 @@ class _QueueScanPageState extends State<QueueScanPage> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          MobileScanner(
-            controller: _controller,
-            onDetect: _onDetect,
-            errorBuilder: (context, error) => _ScannerError(
-              error: error,
-              onRetry: () => _controller.start(),
-            ),
-          ),
+          if (problem != null)
+            _ScannerError(problem: problem, onRetry: _retry)
+          else if (camera != null)
+            _Viewfinder(camera),
           Positioned(
             left: 0,
             right: 0,
@@ -165,6 +243,39 @@ class _QueueScanPageState extends State<QueueScanPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// The camera's picture, filling the screen and cropped to it.
+class _Viewfinder extends StatelessWidget {
+  const _Viewfinder(this.camera);
+
+  final CameraController camera;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<CameraValue>(
+      valueListenable: camera,
+      builder: (context, value, _) {
+        final size = value.previewSize;
+        if (!value.isInitialized || size == null) return const SizedBox();
+        final orientation = value.previewPauseOrientation ??
+            value.lockedCaptureOrientation ??
+            value.deviceOrientation;
+        final upright = orientation == DeviceOrientation.portraitUp ||
+            orientation == DeviceOrientation.portraitDown;
+        return ClipRect(
+          child: FittedBox(
+            fit: BoxFit.cover,
+            child: SizedBox(
+              width: upright ? size.height : size.width,
+              height: upright ? size.width : size.height,
+              child: CameraPreview(camera),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -326,22 +437,21 @@ class _PlacementTile extends StatelessWidget {
   }
 }
 
+enum _CameraProblem { denied, none, failed }
+
 /// Shown in place of the picture when the camera will not start.
 class _ScannerError extends StatelessWidget {
-  const _ScannerError({required this.error, required this.onRetry});
+  const _ScannerError({required this.problem, required this.onRetry});
 
-  final MobileScannerException error;
+  final _CameraProblem problem;
   final VoidCallback onRetry;
 
-  /// What the user can actually do about it, rather than the plugin's
-  /// own wording, which is written for whoever is holding the code.
-  String get _message => switch (error.errorCode) {
-        MobileScannerErrorCode.permissionDenied =>
+  String get _message => switch (problem) {
+        _CameraProblem.denied =>
           'MyTube needs the camera to read a code. Allow it in Android '
               'Settings → Apps → MyTube → Permissions.',
-        MobileScannerErrorCode.unsupported =>
-          'This device has no camera to scan with.',
-        _ => 'The camera could not be started.',
+        _CameraProblem.none => 'This device has no camera to scan with.',
+        _CameraProblem.failed => 'The camera could not be started.',
       };
 
   @override
@@ -360,7 +470,7 @@ class _ScannerError extends StatelessWidget {
               style: const TextStyle(color: Colors.white, fontSize: 14),
             ),
             const SizedBox(height: 16),
-            if (error.errorCode != MobileScannerErrorCode.unsupported)
+            if (problem != _CameraProblem.none)
               OutlinedButton(
                 onPressed: onRetry,
                 style: OutlinedButton.styleFrom(foregroundColor: Colors.white),

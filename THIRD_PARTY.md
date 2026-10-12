@@ -96,12 +96,15 @@ Linux artifacts** alike, and more lightly on the macOS dmg.
 - **qr_flutter** — BSD-3-Clause
 - **qr** — BSD-3-Clause (Dart QR project authors)
 - **lucide_icons** / [Lucide](https://lucide.dev/) — ISC
+- **camera** — BSD-3-Clause, over AndroidX CameraX (Apache-2.0) on
+  Android and AVFoundation on iOS. **zxing2** — BSD-3-Clause, a Dart
+  port of ZXing that reads the QR codes. No Google Play services or ML
+  Kit is bundled.
 - The remaining pub dependencies — `audio_session`, `wakelock_plus`,
-  `receive_sharing_intent`, `package_info_plus`, `window_manager`,
-  `mobile_scanner`, `connectivity_plus`, `path`, `path_provider`,
-  `shared_preferences`, `http`, `url_launcher` — are MIT, BSD or
-  Apache-2.0. See `pubspec.lock` for exact versions and each package's
-  page on pub.dev for its licence.
+  `package_info_plus`, `window_manager`, `connectivity_plus`, `path`,
+  `path_provider`, `shared_preferences`, `http`, `url_launcher` — are
+  MIT, BSD or Apache-2.0. See `pubspec.lock` for exact versions and
+  each package's page on pub.dev for its licence.
 
 ### iOS
 

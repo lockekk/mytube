@@ -46,7 +46,7 @@ macOS, so most of the port is already in the tree:
 ## The plugin gaps are already handled — by the Linux port
 
 Four dependencies have no Windows implementation: `audio_service`,
-`audio_session`, `mobile_scanner` and `receive_sharing_intent`.
+`audio_session`, `camera` and `receive_sharing_intent`.
 
 None of them needs new work, because **none of them supports Linux
 either**, and the Linux build already had to cope:
@@ -55,7 +55,7 @@ either**, and the Linux build already had to cope:
 | --- | --- | --- |
 | `audio_service` | [app_services.dart:304](../lib/services/core/app_services.dart#L304) — `if (!Platform.isAndroid) return;` | No media session. Desktop needs none; the process is not frozen when the window loses focus. |
 | `audio_session` | no guard, but every call site is wrapped — `AudioFocus.take()`, `AudioRoute.watch()`, `AudioRoute.refresh()` all catch and log | No audio focus and no headphone-unplug detection, exactly as on Linux today. Playback is unaffected. |
-| `mobile_scanner` | [queue_scan_page.dart:16](../lib/ui/transfer/queue_scan_page.dart#L16) — `queueScanSupported` | QR **scan-in** is hidden. |
+| `camera` | [queue_scan_page.dart:18](../lib/ui/transfer/queue_scan_page.dart#L18) — `queueScanSupported` | QR **scan-in** is hidden. |
 | `receive_sharing_intent` | [share_intake.dart:32](../lib/services/share/share_intake.dart#L32) — `supported` | No share sheet, which Windows does not have anyway. The paste box is the intake. |
 
 And the other half of the QR feature is already right:

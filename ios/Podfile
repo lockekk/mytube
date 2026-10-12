@@ -1,5 +1,4 @@
-# 16.0: mobile_scanner's floor, and comfortably below anything this app
-# is installed on.
+# 16.0: comfortably below anything this app is installed on.
 platform :ios, '16.0'
 
 # CocoaPods analytics sends network stats synchronously affecting flutter build latency.
