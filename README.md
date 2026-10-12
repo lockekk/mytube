@@ -1,3 +1,7 @@
+<div align="center">
+
+<img src="assets/app_icon_512.png" alt="MyTube" width="112">
+
 # MyTube
 
 Share a video from YouTube, and MyTube downloads it and plays it back
@@ -6,6 +10,21 @@ on its own.
 
 Runs on **Android**, **iOS**, **Linux** and **macOS**. Free, no account,
 no ads, no tracking. Not on any app store.
+
+**[Download](#get-it)** · [What it does](#what-it-does) · [Support](#support)
+
+<a href="https://github.com/lockekk/mytube/releases/latest"><img src="https://img.shields.io/github/v/release/lockekk/mytube?style=flat-square&color=blue" alt="Latest release"></a>
+<a href="https://github.com/lockekk/mytube/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/lockekk/mytube/ci.yml?branch=main&style=flat-square&label=build" alt="Build status"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="License: GPL-3.0"></a>
+<img src="https://img.shields.io/badge/Flutter-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter">
+<a href="https://ko-fi.com/lockekk"><img src="https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?style=flat-square&logo=kofi&logoColor=white" alt="Buy me a coffee on Ko-fi"></a>
+<br>
+<img src="https://img.shields.io/badge/Android-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android">
+<img src="https://img.shields.io/badge/iOS-000000?style=flat-square&logo=apple&logoColor=white" alt="iOS">
+<img src="https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black" alt="Linux">
+<img src="https://img.shields.io/badge/macOS-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS">
+
+</div>
 
 <!--
 Screenshots go here once there are some. Two or three: the queue with a
@@ -242,8 +261,10 @@ gives the full text.
 ## Support
 
 MyTube is free, and stays free. If it has been useful to you, you can
-[buy me a coffee](https://ko-fi.com/lockekk) — entirely optional, and
-it changes nothing about the app.
+buy me a coffee — entirely optional, and it changes nothing about the
+app.
+
+<a href="https://ko-fi.com/lockekk"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support MyTube on Ko-fi" height="30"></a>
 
 ## Building from source
 
