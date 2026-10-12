@@ -10,7 +10,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-SOURCE_APP="${1:-build/macos/Build/Products/Release/mytube.app}"
+SOURCE_APP="${1:-build/macos/Build/Products/Release/MyTube.app}"
 OUTPUT_DIR="${2:-build_dmg}"
 
 if [[ ! -d "$SOURCE_APP" ]]; then
@@ -39,7 +39,8 @@ ditto "$SOURCE_APP" "$STAGING/$(basename "$SOURCE_APP")"
 # The whole point of shipping a .dmg rather than an archive: it gives the
 # drag-to-Applications gesture. An app left running from Downloads stays
 # quarantined and gets path-translocated to a read-only mount; moving it
-# to /Applications is what clears that.
+# to /Applications ends the translocation. The quarantine itself stays
+# until the user clears it -- the README and release notes say how.
 ln -s /Applications "$STAGING/Applications"
 
 echo "--- BUILDING DMG ---"

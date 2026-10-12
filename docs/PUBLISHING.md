@@ -150,7 +150,9 @@ both should stay that way:
   An individual Apple Developer ID certificate embeds
   `Developer ID Application: <legal name> (TEAMID)` into every binary,
   readable by anyone with `codesign -dv --verbose=4`. Staying ad-hoc
-  costs users one Gatekeeper override and keeps the name out entirely.
+  costs users one Terminal command — `xattr -dr com.apple.quarantine
+  /Applications/MyTube.app`, which the README and every release page
+  give — and keeps the name out entirely.
   **Watch the footgun:** the Runner target's release config is
   `CODE_SIGN_STYLE = Automatic`, so opening this project in Xcode on a
   Mac signed into a developer account can write `DEVELOPMENT_TEAM` into
@@ -254,8 +256,8 @@ a *Support MyTube* row beside the GitHub one in Settings → About.
    `release.yml` fails hard without them, which is deliberate.
 2. Bump `pubspec.yaml`, including the `+N` build number — Android uses
    it as `versionCode` and refuses a non-increasing update.
-3. Tag and push. CI builds Android and Linux, writes `SHA256SUMS.txt`,
-   and publishes.
+3. Tag and push. CI builds Android, Linux and macOS, writes
+   `SHA256SUMS.txt`, and publishes.
 4. Download the published APK and verify it before telling anyone:
    ```bash
    apksigner verify --print-certs MyTube_*.apk

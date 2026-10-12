@@ -87,8 +87,12 @@ git tag v0.2.0
 git push origin main --tags
 ```
 
-`release.yml` then builds the Android APK and the Linux bundle, and
-publishes them to a new GitHub release with generated notes.
+`release.yml` then builds the Android APK, the Linux AppImage and
+.deb, and the macOS dmg, and publishes them to a new GitHub release.
+Its notes open with [`.github/release-notes.md`](../.github/release-notes.md)
+— which file is which, and the one Terminal command a Mac needs —
+followed by GitHub's generated list of changes. Edit that file to change
+what every release page says first.
 
 Bump the `+N` build number too. Android uses it as `versionCode`, and it
 must increase or the device will refuse the update as a downgrade.
@@ -98,7 +102,8 @@ must increase or the device will refuse the update as a downgrade.
 | Workflow | Trigger | Does |
 | --- | --- | --- |
 | `ci.yml` | push / PR to `main` | analyze, test, build the APK and Linux bundle, keep them as run artifacts for 14 days |
-| `release.yml` | push of a `v*` tag | the same builds, signed, attached to a GitHub release |
+| `release.yml` | push of a `v*` tag | the same builds plus the macOS dmg, signed, attached to a GitHub release |
+| `release.yml` | run by hand on a branch | the same builds, published nowhere: a dry run |
 
 Both build `--release` only; there is no debug build anywhere in the
 pipeline.

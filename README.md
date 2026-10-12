@@ -87,23 +87,15 @@ The certificate should read `CN=MyTube`, with this SHA-256 fingerprint:
 
 ### Mac
 
-Open the `.dmg` and drag MyTube to Applications. For the best video
-quality, also install ffmpeg: `brew install ffmpeg`.
-
-<details>
-<summary>macOS says it can't open MyTube</summary>
-
-MyTube isn't signed with an Apple developer certificate, so macOS blocks
-it the first time. You only need to do this once:
-
-1. Open MyTube from Applications. macOS blocks it.
-2. Go to **System Settings → Privacy & Security**, scroll down, and
-   click **Open Anyway**.
-3. Open MyTube again and confirm.
-
-On older macOS, right-click the app and choose **Open** instead.
-
-</details>
+1. Open the `.dmg` and drag MyTube to Applications.
+2. Open Terminal and run this once. MyTube isn't signed by Apple, and
+   without it macOS refuses to open the app, usually saying it is
+   damaged:
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/MyTube.app
+   ```
+   Do it again after installing a new version.
+3. For the best video quality, install ffmpeg: `brew install ffmpeg`.
 
 **On a computer**, open **Settings → Downloader** and tap **Install**
 the first time, to fetch yt-dlp, the downloader MyTube uses. Phones
