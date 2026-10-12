@@ -190,21 +190,24 @@ place, surfaced in two spots — the repo and the app. The app matters
 because someone who sideloads an APK visits the GitHub page exactly
 once and never again; the daily user is only ever in Settings.
 
-### Ko-fi, with Stripe as the payout — decided, not yet set up
+### Ko-fi, with Stripe as the payout — set up at ko-fi.com/lockekk
 
 **The payout method is the privacy decision, not the platform.** Ko-fi
 offers two, and they differ in exactly the way that matters here:
 
 | Payout | What a donor sees |
 | --- | --- |
-| **Stripe** ← chosen | "Ko-fi" on their card statement. The name never appears. |
+| **Stripe** ← chosen | The Stripe account's statement descriptor, set in Stripe → *Settings → Public details*. Set it to *MYTUBE*; left alone it can carry the account holder's name. |
 | PayPal (personal) | The recipient's **full legal name**, on the payment page and the receipt. |
 
 Ko-fi's PayPal option sends money straight to the PayPal account, so
-PayPal has to tell the payer who they are paying. Stripe sits in
-between, so Ko-fi is the name on the statement. Stripe itself needs a
-legal name, date of birth, address and a bank account — that is between
-you and Stripe, and none of it is public.
+PayPal has to tell the payer who they are paying. With Stripe the
+statement shows whatever descriptor the Stripe account is given — Ko-fi
+says it has no say in it — and the receipt shows the Ko-fi display name
+and the account's email, so that email should be one that can be
+public. Stripe itself needs a legal name, date of birth, address and a
+bank account — that is between you and Stripe, and none of it is
+public.
 
 Stripe is a payment processor, not a consumer account to open in
 advance. Ko-fi creates it during signup; there is no separate visit to
@@ -218,7 +221,9 @@ Steps, when there is time for them:
 3. **Settings → Profile** → set the **display name** to *MyTube* or
    *lockekk*. This one is public.
 4. **Settings → Payments** → connect **Stripe** and complete its form.
-   Roughly ten minutes.
+   Roughly ten minutes. Then, in Stripe, set the public business name
+   and statement descriptor to *MYTUBE*, and leave the support phone off
+   receipts.
 5. Then wire the handle into the three places listed below.
 
 *Fallback if the Stripe form is more than it is worth:* convert the
@@ -231,22 +236,16 @@ that is what PayPal actually displays before relying on it.
 
 - **Enable GitHub Sponsors** at <https://github.com/sponsors>. Optional,
   and slower than Ko-fi — it needs Stripe Connect plus a tax form
-  (a W-8BEN for a non-US resident).
-  [`.github/FUNDING.yml`](../.github/FUNDING.yml) already lists
-  `github: [lockekk]`; until Sponsors is enabled the button links to a
-  page saying you are not accepting sponsorships. Ko-fi alone is fine.
-- **Create the Ko-fi account** per the steps above, then uncomment
-  `ko_fi:` in the same file.
-- **README Support section** — still an HTML comment, so a reader never
-  sees a placeholder. Needs the handle.
-- **Settings → About row** — a second `ListTile` beside the existing
-  GitHub row in `_AboutFooter`,
-  [`settings_page.dart`](../lib/ui/settings/settings_page.dart#L556).
-  `url_launcher` is already a dependency and the pattern is right
-  there. Needs the handle.
+  (a W-8BEN for a non-US resident). Then uncomment `github: [lockekk]`
+  in [`.github/FUNDING.yml`](../.github/FUNDING.yml); it stays commented
+  until then, because the button would otherwise link to a page saying
+  you are not accepting sponsorships. Ko-fi alone is fine.
 - **Screenshots.** A README for a phone app that shows no phone is a
   hard sell. Two or three: the queue mid-download, the player, the QR
   hand-off. The placeholder comment is near the top of the README.
+
+Done: `ko_fi: lockekk` in FUNDING.yml, the README Support section, and
+a *Support MyTube* row beside the GitHub one in Settings → About.
 
 ## 4. First public release
 

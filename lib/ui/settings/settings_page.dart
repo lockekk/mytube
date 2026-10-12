@@ -567,6 +567,7 @@ class _AboutFooter extends StatefulWidget {
 
 class _AboutFooterState extends State<_AboutFooter> {
   static const _repo = 'https://github.com/lockekk/mytube';
+  static const _support = 'https://ko-fi.com/lockekk';
 
   String? _version;
 
@@ -586,9 +587,9 @@ class _AboutFooterState extends State<_AboutFooter> {
     }
   }
 
-  Future<void> _openRepo() async {
+  Future<void> _open(String url) async {
     final opened = await launchUrl(
-      Uri.parse(_repo),
+      Uri.parse(url),
       mode: LaunchMode.externalApplication,
     );
     if (!opened && mounted) {
@@ -616,7 +617,14 @@ class _AboutFooterState extends State<_AboutFooter> {
           title: const Text('Source code'),
           subtitle: const Text(_repo),
           trailing: const Icon(LucideIcons.externalLink, size: 16),
-          onTap: _openRepo,
+          onTap: () => _open(_repo),
+        ),
+        ListTile(
+          leading: const Icon(LucideIcons.coffee, size: 18),
+          title: const Text('Support MyTube'),
+          subtitle: const Text('ko-fi.com/lockekk'),
+          trailing: const Icon(LucideIcons.externalLink, size: 16),
+          onTap: () => _open(_support),
         ),
       ],
     );

@@ -239,16 +239,11 @@ fails, the row shows the actual error and a retry button; tapping it
 buys another three automatic attempts. **Show error** in the row menu
 gives the full text.
 
-<!--
 ## Support
 
-Uncomment once the Ko-fi account exists and GitHub Sponsors is enabled.
-.github/FUNDING.yml is already in place and needs the same handle.
-
 MyTube is free, and stays free. If it has been useful to you, you can
-[buy me a coffee](https://ko-fi.com/<handle>) — entirely optional, and
+[buy me a coffee](https://ko-fi.com/lockekk) — entirely optional, and
 it changes nothing about the app.
--->
 
 ## Building from source
 
