@@ -151,7 +151,6 @@ GitHub release.
 
 - [docs/IOS.md](docs/IOS.md) — building for your own iPhone or iPad
 - [docs/RELEASING.md](docs/RELEASING.md) — signing keys, cutting a release
-- [docs/PUBLISHING.md](docs/PUBLISHING.md) — the go-public checklist
 - [docs/MACOS.md](docs/MACOS.md) — picking the project up on a Mac
 - [docs/WINDOWS.md](docs/WINDOWS.md) — the plan for a Windows build
 
