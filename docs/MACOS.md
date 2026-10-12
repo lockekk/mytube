@@ -68,7 +68,7 @@ sudo gem install cocoapods      # Flutter's macOS plugins are pods
 # What the app shells out to
 brew install yt-dlp ffmpeg
 
-flutter --version               # should be 3.41.6 (CI is pinned to it)
+flutter --version               # should be 3.47.7 (CI is pinned to it)
 flutter pub get
 flutter doctor -v               # expect the macOS toolchain to be green
 ```
