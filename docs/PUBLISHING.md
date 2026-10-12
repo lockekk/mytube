@@ -66,6 +66,7 @@ Those two are where the attention belongs. Git is not a threat here.
 | Android keystore subject | `CN=MyTube` |
 | `macos/Runner.xcodeproj` | no `DEVELOPMENT_TEAM`, release is ad-hoc signed |
 | `.idea/`, `*.iml` | not tracked |
+| Mac dmg, built on your own machine | `macos-release` builds it in `/tmp` and refuses to upload an app carrying `$HOME` or the checkout path |
 
 Re-run before flipping the switch, since any of these can regress:
 
@@ -256,8 +257,9 @@ a *Support MyTube* row beside the GitHub one in Settings → About.
    `release.yml` fails hard without them, which is deliberate.
 2. Bump `pubspec.yaml`, including the `+N` build number — Android uses
    it as `versionCode` and refuses a non-increasing update.
-3. Tag and push. CI builds Android, Linux and macOS, writes
-   `SHA256SUMS.txt`, and publishes.
+3. Tag and push. CI builds Android and Linux, writes
+   `SHA256SUMS.txt`, and publishes. Then, on the Mac,
+   `./run_task.sh macos-release` adds the dmg.
 4. Download the published APK and verify it before telling anyone:
    ```bash
    apksigner verify --print-certs MyTube_*.apk

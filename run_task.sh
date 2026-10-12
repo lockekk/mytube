@@ -76,6 +76,7 @@ TASKS=(
   "appimage:build a Linux AppImage"
   "deb:build a Linux .deb package"
   "macos-build:build the macOS app as a dmg"
+  "macos-release:build the Mac dmg from the release tag and add it to that GitHub release"
   "keystore:create the release signing key (once, before the first release)"
   "install:adb install the APK from build/outputs"
   "logs:tail this app's device logs"
@@ -201,6 +202,45 @@ case "${1:-menu}" in
     flutter build macos --release
     scripts/create_dmg.sh
     finalize "build_dmg/MyTube-${VERSION}-arm64.dmg" macos dmg arm64
+    ;;
+
+  macos-release)
+    # CI publishes the release for a tag with everything but the Mac dmg;
+    # this builds the dmg and adds it, with its line in SHA256SUMS.txt.
+    # Built from a clean checkout of the tag in /tmp, with a pub cache of
+    # its own: the compilers write source and object paths into the
+    # binaries, and a path under $HOME names this machine's user.
+    tag="v${VERSION}"
+    gh release view "$tag" >/dev/null 2>&1 || {
+      echo "No GitHub release $tag yet. Push the tag and let release.yml publish it first." >&2
+      exit 1
+    }
+    work=/tmp/mytube-release
+    export PUB_CACHE=/tmp/mytube-pub-cache
+    git worktree remove --force "$work" 2>/dev/null || rm -rf "$work"
+    git fetch -q origin "refs/tags/$tag:refs/tags/$tag" 2>/dev/null || true
+    git worktree add --detach "$work" "$tag"
+    (cd "$work" && flutter pub get && ./run_task.sh macos-build)
+
+    app="$work/build/macos/Build/Products/Release/MyTube.app"
+    if grep -rqaF -e "$HOME" -e "$PWD" "$app"; then
+      echo "Error: the app still carries a path from this machine, in:" >&2
+      grep -rlaF -e "$HOME" -e "$PWD" "$app" >&2
+      exit 1
+    fi
+
+    dmg="MyTube_${VERSION}_macos_arm64.dmg"
+    mkdir -p "$OUTPUT_DIR"
+    cp "$work/$OUTPUT_DIR/$dmg" "$OUTPUT_DIR/$dmg"
+    sums=$(mktemp -d)
+    gh release download "$tag" --pattern SHA256SUMS.txt --dir "$sums"
+    { grep -vF "$dmg" "$sums/SHA256SUMS.txt" || true
+      (cd "$OUTPUT_DIR" && shasum -a 256 "$dmg"); } > "$sums/merged"
+    mv "$sums/merged" "$sums/SHA256SUMS.txt"
+    gh release upload "$tag" "$OUTPUT_DIR/$dmg" "$sums/SHA256SUMS.txt" --clobber
+    rm -rf "$sums"
+    git worktree remove --force "$work"
+    echo "Added $dmg to https://github.com/lockekk/mytube/releases/tag/$tag"
     ;;
 
   keystore)
