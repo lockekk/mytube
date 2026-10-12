@@ -42,7 +42,7 @@ Pick the file for your device from the
 | --- | --- | --- |
 | **Android** | `.apk` | Android 7 or newer |
 | **Linux** | `.AppImage` or `.deb` | Ubuntu 24.04, Debian 13, Fedora 39 or newer (x64) |
-| **Mac** | `.dmg` | Apple silicon |
+| **Mac** | `.dmg` | Apple silicon, macOS 13 or newer |
 | **iPhone, iPad** | — | Not downloadable; [build it yourself](docs/IOS.md) |
 | **Windows** | — | Not yet |
 
