@@ -223,9 +223,9 @@ case "${1:-menu}" in
     (cd "$work" && flutter pub get && ./run_task.sh macos-build)
 
     app="$work/build/macos/Build/Products/Release/MyTube.app"
-    if grep -rqaF -e "$HOME" -e "$PWD" "$app"; then
+    if grep -rqaF -e "$HOME" -e "$PWD" -e "$(pwd -P)" "$app"; then
       echo "Error: the app still carries a path from this machine, in:" >&2
-      grep -rlaF -e "$HOME" -e "$PWD" "$app" >&2
+      grep -rlaF -e "$HOME" -e "$PWD" -e "$(pwd -P)" "$app" >&2
       exit 1
     fi
 
