@@ -114,10 +114,11 @@ must increase or the device will refuse the update as a downgrade.
 
 | Workflow | Trigger | Does |
 | --- | --- | --- |
-| `ci.yml` | push / PR to `main` | analyze, test, build the APK and Linux bundle, keep them as run artifacts for 14 days |
+| `ci.yml` | push / PR to `main` | analyze and test |
+| `ci.yml` | run by hand from the Actions tab | the same, plus the APK and Linux bundle, kept as run artifacts for 7 days |
 | `release.yml` | push of a `v*` tag | the same builds, signed, attached to a GitHub release |
 | `run_task.sh macos-release` | by hand on a Mac, once the release is up | the Mac dmg, built from the tag, added to that release |
-| `release.yml` | run by hand on a branch | the same builds, published nowhere: a dry run |
+| `release.yml` | run by hand on a branch | the same builds, published nowhere: a dry run. Grab anything you want to inspect the same day — the run artifacts are kept for 1 day |
 
 Both build `--release` only; there is no debug build anywhere in the
 pipeline.
