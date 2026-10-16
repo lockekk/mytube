@@ -29,6 +29,13 @@ Future<void> main() async {
       if (DebugLogger.verbose && Platform.isIOS) {
         final support = await getApplicationSupportDirectory();
         DebugLogger.logToFile(p.join(support.path, 'mytube.log'));
+      } else if (DebugLogger.verbose && Platform.isAndroid) {
+        // The app's own folder on shared storage, which adb can pull
+        // from without the app being debuggable.
+        final external = await getExternalStorageDirectory();
+        if (external != null) {
+          DebugLogger.logToFile(p.join(external.path, 'mytube.log'));
+        }
       }
 
       _initMediaKit();

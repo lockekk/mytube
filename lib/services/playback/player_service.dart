@@ -13,6 +13,7 @@ import '../queue/download_manager.dart';
 import 'audio_focus.dart';
 import 'audio_route.dart';
 import 'loudness.dart';
+import 'traced_player.dart';
 
 /// Playback for the queue: one media_kit [Player] shared by every item,
 /// on every platform.
@@ -35,7 +36,7 @@ class PlayerService extends ChangeNotifier {
 
   final DownloadManager _queue;
 
-  final Player player = Player(
+  final TracedPlayer player = TracedPlayer(
     configuration: PlayerConfiguration(
       // mpv's own log, and only when the app is already being traced:
       // the parts of a swap that take the longest happen inside mpv,
@@ -762,7 +763,8 @@ class PlayerService extends ChangeNotifier {
     final native = player.platform;
     if (native is! NativePlayer) return;
     try {
-      await native.command(['audio-add', url, 'select']);
+      await player.traced(
+          'audio-add', () => native.command(['audio-add', url, 'select']));
     } catch (e) {
       DebugLogger.log(_tag, 'could not attach the stream audio: $e');
     }

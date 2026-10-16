@@ -31,6 +31,12 @@ class DebugLogger {
   /// developer can attach to, so without a file the verbose build would
   /// trace into nothing. The file is in the app's own storage, readable
   /// from the Mac with `devicectl device copy from`.
+  ///
+  /// Android writes one too, beside logcat rather than instead of it.
+  /// Logcat is a ring buffer the whole phone shares, and a fault that
+  /// turns up once an afternoon has scrolled out of it by the time
+  /// anyone looks. Pulled
+  /// with `adb pull /sdcard/Android/data/com.mytube.app/files/mytube.log`.
   static IOSink? _file;
 
   static void logToFile(String path) {
