@@ -190,18 +190,62 @@ class PlayerService extends ChangeNotifier {
   /// User preference: hold the screen awake while a video plays.
   bool keepScreenOnForVideo = true;
 
-  /// False once the app has left the screen. Only the wakelock reads it.
+  /// False once the app has left the screen. The wakelock reads it, and
+  /// so does the timer that stops the picture after a long absence.
   ///
-  /// It used to decide the video track as well — detached on the way
+  /// It once decided the video track directly — detached on the way
   /// out, reattached on the way back — on the theory that Android
   /// taking the video surface would otherwise stop mpv with it. That
   /// was a misreading: what stopped playback was media_kit's `Video`
   /// widget, which pauses the player on its own when the app
   /// backgrounds unless told not to, and it is now told not to. The
-  /// track switch was never what kept the sound alive; it was only what
-  /// made every trip to another app cost a second of silence. See
-  /// [_applyVideoTrack].
+  /// track switch was never what kept the sound alive; done on every
+  /// trip out, it only made each one cost a second of silence. See
+  /// [_offScreenGrace] for what replaced it.
   bool _foreground = true;
+
+  /// How long the app stays off screen before the picture stops being
+  /// decoded.
+  ///
+  /// What it saves is most of a CPU core. Off screen, media_kit takes
+  /// mpv's video output away and the decoder carries on regardless, at
+  /// full frame rate with nowhere to send the picture. Measured on a
+  /// Pixel 9: about 1.5 cores for the whole app with the picture
+  /// decoding, under a tenth of one without it. Stopping it is silent.
+  ///
+  /// Bringing it back is not. mpv treats selecting a video track as a
+  /// restart of playback and holds the sound until the picture has
+  /// caught up: 1.1 to 2 seconds of silence, measured. Done on every
+  /// return to the app, that was what took this away the first time.
+  /// So coming back does not bring the picture with it while the sound
+  /// is playing. It returns at a moment that interrupts the sound
+  /// anyway — a pause, a seek, the next item — or when the user taps
+  /// for it, knowing what a tap costs. See [pictureParked].
+  ///
+  /// A minute, so a glance at another app — a message answered, a link
+  /// copied — comes back to a picture that never went anywhere.
+  static const _offScreenGrace = Duration(seconds: 60);
+  Timer? _offScreenTimer;
+
+  /// True once the app has been off screen for [_offScreenGrace], and the
+  /// picture has stopped being decoded because nobody could see it.
+  ///
+  /// The app's decision, not the user's: [_videoVisible] is not touched.
+  /// Cleared by [_unpark].
+  bool _pictureParked = false;
+
+  /// Whether the picture is stopped to save the battery and the user is
+  /// to be offered it back: the pane says so, and a tap calls
+  /// [showPicture].
+  bool get pictureParked => _pictureParked && _canPark && videoVisible;
+
+  /// Whether the picture of what is loaded can stop without the sound
+  /// stopping with it. Only a file that carries its own sound. A
+  /// stream's sound is a second URL attached to the picture, and mpv
+  /// left with that picture deselected sat at position zero for ever
+  /// (see [playItem]), so a stream keeps its picture.
+  bool get _canPark =>
+      _source == _Source.file && _current?.audioPath == null;
 
   /// User preference: roll on to the next ready item when one finishes.
   bool autoPlayNext = true;
@@ -378,6 +422,11 @@ class PlayerService extends ChangeNotifier {
       _playing = value;
       _applyWakelock();
       _publish();
+      // A pause has already stopped the sound, so a picture stopped to
+      // save the battery comes back for nothing — if anyone is there to
+      // see it. An open's own momentary stop is not one: the open
+      // decides the track itself.
+      if (!value && _foreground && !_opening) unawaited(_unpark());
     }));
     _subs.add(player.stream.buffering.listen((value) {
       _buffering = value;
@@ -616,6 +665,9 @@ class PlayerService extends ChangeNotifier {
     // the one call that has to happen: the open below is already a
     // restart, so there is no playback for it to interrupt.
     _videoTrackOn = null;
+    // For the same reason, a picture stopped to save the battery comes
+    // back with it, if the app is on screen to show it.
+    if (_foreground) _pictureParked = false;
     try {
       // Before the open, not after: mpv resolves the gain as it loads a
       // file, so a value set afterwards would not reach the one just
@@ -827,6 +879,7 @@ class PlayerService extends ChangeNotifier {
     // As in [playItem]: the file about to be opened carries its own
     // tracks, so what the stream was told means nothing to it.
     _videoTrackOn = null;
+    if (_foreground) _pictureParked = false;
     _swapFrom = at;
     _swapClock = Stopwatch()..start();
     final clock = _swapClock!;
@@ -858,6 +911,10 @@ class PlayerService extends ChangeNotifier {
       tracked = clock.elapsedMilliseconds;
       _position = at;
       _source = _Source.file;
+      // The track above was chosen while this was still a stream, which
+      // keeps its picture. A file can let it go, and while the app is
+      // off screen should — before the play below, so it costs nothing.
+      if (_pictureParked) await _applyVideoTrack();
     } catch (e) {
       // The stream is still open and still playing, so the honest thing
       // is to leave it alone and try again next time the item is opened.
@@ -896,6 +953,8 @@ class PlayerService extends ChangeNotifier {
   Future<void> setVideoVisible(bool visible) async {
     if (_videoVisible == visible) return;
     _videoVisible = visible;
+    // Asking for the video is asking for the picture, parked or not.
+    if (visible) _pictureParked = false;
     await _applyVideoTrack();
     _applyWakelock();
     _publish();
@@ -903,20 +962,31 @@ class PlayerService extends ChangeNotifier {
 
   /// Tells the player whether the app is on screen.
   ///
-  /// Deliberately does not touch the video track. Leaving the screen
-  /// used to drop it and coming back used to put it back, to save the
-  /// decoder while nobody was looking; the saving was real but it was
-  /// bought at a price nobody had measured. mpv treats selecting a
-  /// video track as a restart of playback, so every glance at another
-  /// app cost over a second of silence on the way back. The picture is
-  /// now decoded for as long as the item is a video item, and the way
-  /// to stop that decoder is the audio-only button — a choice the user
-  /// makes, at a moment they expect something to happen.
+  /// Leaving does not touch the video track straight away. mpv treats
+  /// selecting a video track as a restart of playback, so dropping it
+  /// on every trip out cost over a second of silence on every trip back.
+  /// It goes only once the app has been away for [_offScreenGrace].
   Future<void> setForeground(bool value) async {
     if (_foreground == value) return;
     final wasPlaying = _playing;
     _foreground = value;
+    DebugLogger.log(_tag, value ? 'on screen' : 'off screen');
     _applyWakelock();
+    _offScreenTimer?.cancel();
+    _offScreenTimer = null;
+    if (!value) {
+      _offScreenTimer = Timer(_offScreenGrace, _parkPicture);
+    } else if (_pictureParked) {
+      // Paused, there is no sound for the picture to interrupt, so it
+      // comes straight back. Playing, it waits to be asked for: see
+      // [_offScreenGrace].
+      if (_playing) {
+        DebugLogger.log(_tag, 'back on screen, picture still stopped');
+        notifyListeners();
+      } else {
+        unawaited(_unpark());
+      }
+    }
     // A safety net rather than the fix it used to be: nothing seen on a
     // Pixel 9 stops mpv when the activity does, now that the `Video`
     // widget has been told to leave playback alone. It stays because
@@ -932,6 +1002,34 @@ class PlayerService extends ChangeNotifier {
       }
     }
     _publish();
+  }
+
+  void _parkPicture() {
+    _offScreenTimer = null;
+    if (_foreground || _pictureParked) return;
+    _pictureParked = true;
+    DebugLogger.log(_tag,
+        'off screen for ${_offScreenGrace.inSeconds}s: stopping the picture');
+    unawaited(_applyVideoTrack());
+  }
+
+  /// The user tapped for the picture while the sound plays on. Costs the
+  /// second or two of silence [_offScreenGrace] describes, which is why
+  /// nothing but a tap asks for it then.
+  Future<void> showPicture() => _unpark();
+
+  /// Decodes the picture again, if it was stopped.
+  ///
+  /// Free when nothing is playing, and free as part of a restart already
+  /// under way — a seek, or an open — since those interrupt the sound
+  /// anyway.
+  Future<void> _unpark() async {
+    if (!_pictureParked) return;
+    _pictureParked = false;
+    DebugLogger.log(_tag, 'decoding the picture again');
+    _applyWakelock();
+    notifyListeners();
+    await _applyVideoTrack();
   }
 
   /// Whatever video-track change is still in flight.
@@ -964,7 +1062,7 @@ class PlayerService extends ChangeNotifier {
     // queued, so whichever call is last to be scheduled decides — and
     // the earlier ones cannot overwrite it on their way out.
     final work = (_trackWork ?? Future<void>.value()).then((_) async {
-      final want = videoVisible;
+      final want = videoVisible && !pictureParked;
       if (_videoTrackOn == want) return;
       try {
         await player.setVideoTrack(
@@ -1087,6 +1185,9 @@ class PlayerService extends ChangeNotifier {
     final clamped = to < Duration.zero
         ? Duration.zero
         : (_duration > Duration.zero && to > _duration ? _duration : to);
+    // A seek interrupts the sound anyway, so a stopped picture rides
+    // along with it, if the app is on screen to show it.
+    if (_foreground) await _unpark();
     await player.seek(clamped);
     // The one place position moves in a way the session cannot predict,
     // so tell it rather than leave the notification counting on from
@@ -1251,7 +1352,11 @@ class PlayerService extends ChangeNotifier {
   /// playing. Audio-only playback deliberately lets the screen sleep —
   /// that is the whole point of listening with the phone in a pocket.
   void _applyWakelock() => _holdWakelock(
-        keepScreenOnForVideo && _playing && videoVisible && _foreground,
+        keepScreenOnForVideo &&
+            _playing &&
+            videoVisible &&
+            !pictureParked &&
+            _foreground,
       );
 
   /// Releases the screen lock without consulting [_playing].
@@ -1293,6 +1398,7 @@ class PlayerService extends ChangeNotifier {
     }
     _cancelStreamWatchdog();
     _offerCheck?.cancel();
+    _offScreenTimer?.cancel();
     _publishTimer?.cancel();
     unawaited(_stateChanges.close());
     _route.dispose();

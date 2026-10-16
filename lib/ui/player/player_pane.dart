@@ -51,6 +51,7 @@ class _PlayerPaneState extends State<PlayerPane> {
   /// countdown that often would mean it never fires.
   bool _wasPlaying = false;
   bool _wasVideo = false;
+  bool _wasParked = false;
 
   AppServices? _services;
 
@@ -64,6 +65,7 @@ class _PlayerPaneState extends State<PlayerPane> {
     services.player.addListener(_onPlayerChanged);
     _wasPlaying = services.player.playing;
     _wasVideo = services.player.videoVisible;
+    _wasParked = services.player.pictureParked;
     if (_wasPlaying) _scheduleHide();
   }
 
@@ -78,14 +80,19 @@ class _PlayerPaneState extends State<PlayerPane> {
     final player = _services!.player;
     final playing = player.playing;
     final video = player.videoVisible;
-    if (playing == _wasPlaying && video == _wasVideo) return;
+    final parked = player.pictureParked;
+    if (playing == _wasPlaying && video == _wasVideo && parked == _wasParked) {
+      return;
+    }
     _wasPlaying = playing;
     _wasVideo = video;
+    _wasParked = parked;
 
     // Pausing is the moment the user wants the controls, and a still
     // frame is not worth keeping clear of them. Playing starts the
-    // countdown again.
-    if (playing) {
+    // countdown again. A stopped picture is not worth keeping clear of
+    // either, and its pause and seek are the free ways to have it back.
+    if (playing && !parked) {
       _scheduleHide();
     } else {
       _hideTimer?.cancel();
@@ -99,7 +106,12 @@ class _PlayerPaneState extends State<PlayerPane> {
   void _scheduleHide() {
     _hideTimer?.cancel();
     final player = _services?.player;
-    if (player == null || !player.videoVisible || !player.playing) return;
+    if (player == null ||
+        !player.videoVisible ||
+        !player.playing ||
+        player.pictureParked) {
+      return;
+    }
     _hideTimer = Timer(_linger, () {
       if (mounted) setState(() => _controlsVisible = false);
     });
@@ -338,12 +350,17 @@ class _VideoSurfaceState extends State<_VideoSurface> {
       pauseUponEnteringBackgroundMode: false,
     );
 
+    final player = widget.services.player;
+    final parked = player.pictureParked;
+
     return LayoutBuilder(
       builder: (context, constraints) => GestureDetector(
         // Opaque so the letterboxing either side of the picture takes
         // taps too, rather than only the picture itself.
         behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
+        // While the picture is stopped, the tap is for the picture: the
+        // hint over it says so, and the controls are one more tap away.
+        onTap: parked ? () => unawaited(player.showPicture()) : widget.onTap,
         onDoubleTapDown: (details) => _tapAt = details.localPosition,
         onDoubleTap: () => _handleDoubleTap(constraints.maxWidth),
         child: Container(
@@ -361,6 +378,17 @@ class _VideoSurfaceState extends State<_VideoSurface> {
                   constraints: const BoxConstraints(maxHeight: 320),
                   child: AspectRatio(aspectRatio: 16 / 9, child: video),
                 ),
+              if (parked)
+                // Above centre: the controls stay up over a stopped
+                // picture, and at the centre the scrubber ran through it.
+                const Positioned.fill(
+                  child: IgnorePointer(
+                    child: Align(
+                      alignment: Alignment(0, -0.5),
+                      child: _PictureStopped(),
+                    ),
+                  ),
+                ),
               if (_flashForward != null)
                 Positioned.fill(
                   child: IgnorePointer(
@@ -374,6 +402,49 @@ class _VideoSurfaceState extends State<_VideoSurface> {
                 ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Over a picture stopped to save the battery, saying why it is still
+/// and how to have it back.
+///
+/// Without it, coming back to the app after a while shows a frozen
+/// frame over sound that is plainly still playing, which reads as the
+/// video having hung.
+class _PictureStopped extends StatelessWidget {
+  const _PictureStopped();
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(LucideIcons.video, size: 22, color: Colors.white),
+            SizedBox(height: 6),
+            Text(
+              'Tap to show the picture',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            SizedBox(height: 2),
+            Text(
+              'Stopped while you were away, to save battery',
+              style: TextStyle(color: Colors.white70, fontSize: 11),
+            ),
+          ],
         ),
       ),
     );
