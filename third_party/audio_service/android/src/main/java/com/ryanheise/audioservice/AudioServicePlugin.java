@@ -297,6 +297,10 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
             System.out.println("### destroying audio handler interface");
             audioHandlerInterface.destroy();
             audioHandlerInterface = null;
+            // MyTube: the service no longer clears this on its own
+            // destruction (see AudioService.onDestroy), so it goes here,
+            // with the engine it talks to.
+            AudioService.init(null);
         }
         flutterPluginBinding = null;
     }

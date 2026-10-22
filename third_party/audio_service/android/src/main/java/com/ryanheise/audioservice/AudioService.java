@@ -372,9 +372,20 @@ public class AudioService extends MediaBrowserServiceCompat {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        // MyTube: tell the listener, but keep it. It belongs to the
+        // FlutterEngine, not to this instance, and it is the only way a
+        // media command reaches Dart. listener.onDestroy() keeps the engine
+        // when an activity has just attached to it -- a second MainActivity
+        // evicting the first unbinds this service and binds it again in one
+        // step, and a stopped service is destroyed in between. The service
+        // created by that bind found the listener null, and with the engine
+        // still running nothing ever set it again: the notification went on
+        // showing what Dart published while every play, pause and headset
+        // key was dropped on the floor until the app was killed. The plugin
+        // clears it when the engine really goes. See
+        // third_party/audio_service/VENDORED.md.
         if (listener != null) {
             listener.onDestroy();
-            listener = null;
         }
         mediaMetadata = null;
         artBitmap = null;
