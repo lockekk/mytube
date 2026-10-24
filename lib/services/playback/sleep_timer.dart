@@ -36,9 +36,30 @@ class SleepTimer extends ChangeNotifier {
   /// nothing about themes.
   void Function()? onStarted;
 
+  /// Told how loud a countdown wants the sound, from 1 (untouched) down
+  /// to 0 (silent), as its last [fadeOut] runs away. A share of whatever
+  /// the volume was, not a volume of its own. Told 1 again once the fade
+  /// is over: after the stop, so whatever plays next is as loud as
+  /// before the fade began, or at once when the timer is cancelled or
+  /// pushed back out of the fade.
+  void Function(double level)? onFade;
+
+  /// How long before a countdown runs out the sound starts to fall away.
+  /// A cut from playing to nothing is exactly the kind of change
+  /// that wakes someone who has only just dropped off.
+  static const fadeOut = Duration(seconds: 10);
+
+  static const _tick = Duration(seconds: 1);
+
+  /// How often the volume steps down during the fade: fine enough that
+  /// no one step is heard as a step.
+  static const _fadeStep = Duration(milliseconds: 100);
+
   SleepMode _mode = SleepMode.off;
   Timer? _ticker;
+  Timer? _fader;
   DateTime? _deadline;
+  double _level = 1.0;
 
   SleepMode get mode => _mode;
   bool get isRunning => _mode != SleepMode.off;
@@ -53,25 +74,81 @@ class SleepTimer extends ChangeNotifier {
     return left.isNegative ? Duration.zero : left;
   }
 
+  /// How loud a countdown wants the sound now: 1 until its last
+  /// [fadeOut], then falling in a straight line to 0 at the deadline.
+  /// A straight line in mpv's volume, which is cubic, is already the
+  /// curve that sounds even. Always 1 in the boundary modes: those stop
+  /// where the item itself ends, not part-way through a sentence.
+  double get fadeLevel {
+    final left = remaining;
+    if (left == null || left >= fadeOut) return 1.0;
+    return left.inMicroseconds / fadeOut.inMicroseconds;
+  }
+
+  bool get _expired {
+    final deadline = _deadline;
+    return deadline != null && !DateTime.now().isBefore(deadline);
+  }
+
   void startDuration(Duration duration) {
     cancel();
     if (duration <= Duration.zero) return;
     _mode = SleepMode.duration;
     _deadline = DateTime.now().add(duration);
-    // The tick only drives the label. Firing is decided against the
-    // deadline, so a coalesced tick cannot overshoot unnoticed.
+    // The tick only drives the label and starts the fade. Firing is
+    // decided against the deadline, so a coalesced tick cannot overshoot
+    // unnoticed.
     onStarted?.call();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      final deadline = _deadline;
-      if (deadline == null) return;
-      if (DateTime.now().isBefore(deadline)) {
-        notifyListeners();
+    _ticker = Timer.periodic(_tick, (_) {
+      if (_expired) {
+        unawaited(_fire());
         return;
       }
-      cancel();
-      unawaited(_onFire());
+      _watchFade();
+      notifyListeners();
     });
+    _watchFade();
     notifyListeners();
+  }
+
+  /// Runs the fade's own, finer clock while the fade is on: started a
+  /// tick early, so the first step down is not up to a second late, and
+  /// stopped again — with the sound put back — if [extend] pushes the
+  /// deadline out of reach.
+  void _watchFade() {
+    final left = remaining;
+    if (left != null && left < fadeOut + _tick) {
+      _fader ??= Timer.periodic(_fadeStep, (_) {
+        if (_expired) {
+          unawaited(_fire());
+          return;
+        }
+        _setLevel(fadeLevel);
+      });
+    } else {
+      _fader?.cancel();
+      _fader = null;
+    }
+    _setLevel(fadeLevel);
+  }
+
+  /// The countdown has run out: silence, stop, and only then the volume
+  /// back up, where nobody hears it come back.
+  Future<void> _fire() async {
+    _clear();
+    notifyListeners();
+    _setLevel(0);
+    try {
+      await _onFire();
+    } finally {
+      _setLevel(1.0);
+    }
+  }
+
+  void _setLevel(double level) {
+    if (level == _level) return;
+    _level = level;
+    onFade?.call(level);
   }
 
   void startEndOfFile() {
@@ -95,6 +172,8 @@ class SleepTimer extends ChangeNotifier {
     final deadline = _deadline;
     if (deadline == null) return;
     _deadline = deadline.add(extra);
+    // Out of the fade, the sound comes straight back up.
+    _watchFade();
     notifyListeners();
   }
 
@@ -110,16 +189,25 @@ class SleepTimer extends ChangeNotifier {
   }
 
   void cancel() {
+    _clear();
+    // A fade called off part-way does not leave the sound down.
+    _setLevel(1.0);
+    notifyListeners();
+  }
+
+  void _clear() {
     _ticker?.cancel();
     _ticker = null;
+    _fader?.cancel();
+    _fader = null;
     _deadline = null;
     _mode = SleepMode.off;
-    notifyListeners();
   }
 
   @override
   void dispose() {
     _ticker?.cancel();
+    _fader?.cancel();
     super.dispose();
   }
 }

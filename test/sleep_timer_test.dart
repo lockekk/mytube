@@ -4,10 +4,20 @@ import 'package:mytube/services/playback/sleep_timer.dart';
 void main() {
   late int fired;
   late SleepTimer timer;
+  late List<double> levels;
+
+  /// The volume asked for at the moment the stop was made.
+  double? levelAtFire;
 
   setUp(() {
     fired = 0;
-    timer = SleepTimer(() async => fired++);
+    levels = [];
+    levelAtFire = null;
+    timer = SleepTimer(() async {
+      levelAtFire = levels.isEmpty ? 1.0 : levels.last;
+      fired++;
+    })
+      ..onFade = levels.add;
   });
 
   tearDown(() => timer.dispose());
@@ -95,5 +105,57 @@ void main() {
     expect(timer.mode, SleepMode.off);
     expect(timer.remaining, isNull);
     expect(fired, 0);
+  });
+
+  test('a long countdown leaves the volume alone', () {
+    timer.startDuration(const Duration(minutes: 30));
+    expect(timer.fadeLevel, 1.0);
+    expect(levels, isEmpty);
+  });
+
+  test('the last seconds of a countdown fade the sound', () {
+    timer.startDuration(SleepTimer.fadeOut ~/ 2);
+    expect(timer.fadeLevel, closeTo(0.5, 0.05));
+    expect(levels.single, closeTo(0.5, 0.05));
+  });
+
+  test('the boundary modes never fade', () {
+    timer.startEndOfFile();
+    expect(timer.fadeLevel, 1.0);
+    timer.startEndOfQueue();
+    expect(timer.fadeLevel, 1.0);
+    expect(levels, isEmpty);
+  });
+
+  test('cancelling part-way through the fade puts the sound back', () {
+    timer.startDuration(const Duration(seconds: 5));
+    timer.cancel();
+    expect(levels.last, 1.0);
+    expect(fired, 0);
+  });
+
+  test('switching mode part-way through the fade puts the sound back', () {
+    timer.startDuration(const Duration(seconds: 5));
+    timer.startEndOfFile();
+    expect(levels.last, 1.0);
+  });
+
+  test('extending out of the fade puts the sound back', () {
+    timer.startDuration(const Duration(seconds: 5));
+    timer.extend(const Duration(minutes: 10));
+    expect(timer.fadeLevel, 1.0);
+    expect(levels.last, 1.0);
+    expect(timer.mode, SleepMode.duration);
+  });
+
+  test('runs out silent, then comes back up for the next play', () async {
+    timer.startDuration(const Duration(milliseconds: 400));
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    expect(fired, 1);
+    expect(timer.mode, SleepMode.off);
+    // Stepped down on the way, not dropped in one go.
+    expect(levels.where((l) => l > 0 && l < 1).length, greaterThan(1));
+    expect(levelAtFire, 0.0);
+    expect(levels.last, 1.0);
   });
 }

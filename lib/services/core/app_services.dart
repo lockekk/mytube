@@ -103,8 +103,9 @@ class AppServices {
       queue: queue,
       player: player,
       // Firing the timer pauses rather than tears down, so the item is
-      // still loaded in the morning and resumes where it stopped.
-      sleepTimer: SleepTimer(player.stop),
+      // still loaded in the morning and resumes where it stopped. The
+      // last seconds before it fade the sound out.
+      sleepTimer: SleepTimer(player.stop)..onFade = player.setSleepFade,
       settings: settings,
       ytdlp: YtdlpStatusService(backend),
       network: NetworkStatus(),

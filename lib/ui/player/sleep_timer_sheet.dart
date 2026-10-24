@@ -233,7 +233,7 @@ class _SleepTimerSheet extends StatelessWidget {
   static String _status(SleepTimer timer, PlayerService player) {
     switch (timer.mode) {
       case SleepMode.off:
-        return 'Playback stops when the timer runs out.';
+        return 'Playback fades out and stops when the timer runs out.';
       case SleepMode.duration:
         final remaining = timer.remaining;
         return remaining == null

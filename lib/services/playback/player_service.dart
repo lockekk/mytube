@@ -108,11 +108,48 @@ class PlayerService extends ChangeNotifier {
   void _duck(bool quiet) {
     if (_ducked == quiet) return;
     _ducked = quiet;
-    unawaited(
-      player.setVolume(quiet ? _duckedVolume : _fullVolume).catchError(
-            (Object e) => DebugLogger.log(_tag, 'could not duck: $e'),
-          ),
-    );
+    unawaited(_applyVolume());
+  }
+
+  /// How far the sleep timer has faded the sound: 1 untouched, 0 silent.
+  /// Scales whatever the duck leaves rather than replacing it.
+  double _fade = 1.0;
+
+  /// The sleep timer's fade, from 1 down to 0 as its countdown runs out,
+  /// and back to 1 once playback has stopped — which puts the volume
+  /// back where it was before the fade, duck and all, rather than at
+  /// full. Android's own media volume is never touched.
+  void setSleepFade(double level) {
+    final clamped = level.clamp(0.0, 1.0);
+    if (_fade == clamped) return;
+    _fade = clamped;
+    unawaited(_applyVolume());
+  }
+
+  bool _volumeBusy = false;
+  bool _volumeDirty = false;
+
+  /// Sends mpv the volume the duck and the fade come to.
+  ///
+  /// One write at a time, and always the newest. The fade asks ten times
+  /// a second, and media_kit runs every call through one lock: queued as
+  /// they came, its writes would line up ahead of the pause the timer
+  /// ends with, and behind a call stuck in mpv they would pile up
+  /// without end.
+  Future<void> _applyVolume() async {
+    _volumeDirty = true;
+    if (_volumeBusy) return;
+    _volumeBusy = true;
+    while (_volumeDirty) {
+      _volumeDirty = false;
+      final volume = (_ducked ? _duckedVolume : _fullVolume) * _fade;
+      try {
+        await player.setVolume(volume);
+      } catch (e) {
+        DebugLogger.log(_tag, 'could not set the volume to $volume: $e');
+      }
+    }
+    _volumeBusy = false;
   }
 
   /// Runs from a swap until playback visibly resumes, so the log can
