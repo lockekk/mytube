@@ -11,3 +11,9 @@ CLANG_WARN_OBJC_REPEATED_USE_OF_WEAK = YES
 CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES
 GCC_WARN_SHADOW = YES
 CLANG_WARN_UNREACHABLE_CODE = YES
+
+// media_kit_video's Swift returns its pixel buffer as Unmanaged<CVPixelBuffer>,
+// and the header Swift writes for it marks that CF pointer __unsafe_unretained.
+// Clang ignores the attribute and says so, three times, whenever this target
+// builds that module to import it. Nothing here can change the header.
+OTHER_SWIFT_FLAGS = $(inherited) -Xcc -Wno-ignored-attributes
