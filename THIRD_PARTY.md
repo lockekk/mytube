@@ -92,7 +92,10 @@ Linux artifacts** alike, and more lightly on the macOS dmg.
 ### Flutter and Dart packages
 
 - **[Flutter](https://flutter.dev/)** and the Dart SDK — BSD-3-Clause.
-- **audio_service**, **media_kit** — MIT
+- **audio_service**, **audio_session**, **media_kit** — MIT. Copies of
+  audio_service and audio_session are in
+  [`third_party/audio_service`](third_party/audio_service/VENDORED.md) and
+  [`third_party/audio_session`](third_party/audio_session/VENDORED.md).
 - **qr_flutter** — BSD-3-Clause
 - **qr** — BSD-3-Clause (Dart QR project authors)
 - **lucide_icons** / [Lucide](https://lucide.dev/) — ISC
@@ -100,11 +103,11 @@ Linux artifacts** alike, and more lightly on the macOS dmg.
   Android and AVFoundation on iOS. **zxing2** — BSD-3-Clause, a Dart
   port of ZXing that reads the QR codes. No Google Play services or ML
   Kit is bundled.
-- The remaining pub dependencies — `audio_session`, `wakelock_plus`,
-  `package_info_plus`, `window_manager`, `connectivity_plus`, `path`,
-  `path_provider`, `shared_preferences`, `http`, `url_launcher` — are
-  MIT, BSD or Apache-2.0. See `pubspec.lock` for exact versions and
-  each package's page on pub.dev for its licence.
+- The remaining pub dependencies — `wakelock_plus`, `package_info_plus`,
+  `window_manager`, `connectivity_plus`, `path`, `path_provider`,
+  `shared_preferences`, `http`, `url_launcher` — are MIT, BSD or
+  Apache-2.0. See `pubspec.lock` for exact versions and each package's
+  page on pub.dev for its licence.
 
 ### iOS
 

@@ -51,10 +51,9 @@ packages:
   audio_session:
     dependency: "direct main"
     description:
-      name: audio_session
-      sha256: f9e7711a0e24ca8b40f5d7ac374c3c6e55016f3157912badd18199cdbbca5c4d
-      url: "https://pub.dev"
-    source: hosted
+      path: "third_party/audio_session"
+      relative: true
+    source: path
     version: "0.2.4"
   boolean_selector:
     dependency: transitive
