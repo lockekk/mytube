@@ -10,9 +10,89 @@
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  // See setup_link_drop().
+  FlMethodChannel* drop_channel;
+  gboolean drop_hovering;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+// Tells Dart whether a drag is held over the window, once per change:
+// drag-motion fires on every movement of the pointer.
+static void link_drop_hover(MyApplication* self, gboolean hovering) {
+  if (self->drop_hovering == hovering) return;
+  self->drop_hovering = hovering;
+  g_autoptr(FlValue) args = fl_value_new_bool(hovering);
+  fl_method_channel_invoke_method(self->drop_channel, "hover", args, nullptr,
+                                  nullptr, nullptr);
+}
+
+static gboolean link_drop_motion_cb(GtkWidget* widget, GdkDragContext* context,
+                                    gint x, gint y, guint time,
+                                    gpointer user_data) {
+  link_drop_hover(MY_APPLICATION(user_data), TRUE);
+  return TRUE;
+}
+
+static void link_drop_leave_cb(GtkWidget* widget, GdkDragContext* context,
+                               guint time, gpointer user_data) {
+  link_drop_hover(MY_APPLICATION(user_data), FALSE);
+}
+
+// The address first, as on macOS: a browser dragging a link may offer its
+// title as the plain text, but the uri-list holds the address. A drop of
+// files alone is ignored, since a path is no link.
+static void link_drop_received_cb(GtkWidget* widget, GdkDragContext* context,
+                                  gint x, gint y, GtkSelectionData* data,
+                                  guint info, guint time, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  link_drop_hover(self, FALSE);
+
+  g_autofree gchar* text = nullptr;
+  g_auto(GStrv) uris = gtk_selection_data_get_uris(data);
+  if (uris != nullptr) {
+    for (gchar** uri = uris; *uri != nullptr; uri++) {
+      if (!g_str_has_prefix(*uri, "file:")) {
+        text = g_strdup(*uri);
+        break;
+      }
+    }
+  } else {
+    text = reinterpret_cast<gchar*>(gtk_selection_data_get_text(data));
+  }
+  if (text == nullptr) return;
+
+  g_autoptr(FlValue) args = fl_value_new_string(text);
+  fl_method_channel_invoke_method(self->drop_channel, "drop", args, nullptr,
+                                  nullptr, nullptr);
+}
+
+// Lets a link be dragged onto the window from a browser, and hands it to
+// Dart (lib/services/share/link_drop.dart). Flutter takes no drops from
+// other apps by itself, so the view is the drop target.
+static void setup_link_drop(MyApplication* self, FlView* view) {
+  GtkWidget* widget = GTK_WIDGET(view);
+  // No GTK_DEST_DEFAULT_HIGHLIGHT: the theme draws that, and nothing of it
+  // shows over the GL view. The Dart side draws its own.
+  gtk_drag_dest_set(widget,
+                    static_cast<GtkDestDefaults>(GTK_DEST_DEFAULT_MOTION |
+                                                 GTK_DEST_DEFAULT_DROP),
+                    nullptr, 0, GDK_ACTION_COPY);
+  // Order matters: a drop asks for the first of these the source offers.
+  gtk_drag_dest_add_uri_targets(widget);
+  gtk_drag_dest_add_text_targets(widget);
+
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  self->drop_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)), "mytube/drop",
+      FL_METHOD_CODEC(codec));
+
+  g_signal_connect(widget, "drag-motion", G_CALLBACK(link_drop_motion_cb),
+                   self);
+  g_signal_connect(widget, "drag-leave", G_CALLBACK(link_drop_leave_cb), self);
+  g_signal_connect(widget, "drag-data-received",
+                   G_CALLBACK(link_drop_received_cb), self);
+}
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
@@ -81,6 +161,7 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+  setup_link_drop(self, view);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -128,6 +209,7 @@ static void my_application_shutdown(GApplication* application) {
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
+  g_clear_object(&self->drop_channel);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 

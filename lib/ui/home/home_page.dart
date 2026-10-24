@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../models/queue_item.dart';
 import '../../services/core/app_services.dart';
 import '../../services/queue/download_manager.dart';
+import '../../services/share/link_drop.dart';
 import '../../services/ytdlp/ytdlp_backend.dart';
 import '../player/player_pane.dart';
 import '../player/sleep_timer_sheet.dart';
@@ -52,6 +53,9 @@ class _HomePageState extends State<HomePage> {
   /// Same, for playlists shared in from another app.
   ValueNotifier<PlaylistInfo?>? _playlistPrompt;
 
+  /// Links dragged onto the window, on the desktop.
+  late final LinkDrop _drop = LinkDrop(_addDropped);
+
   /// Null while the backend check is in flight, so the setup banner does
   /// not flash on every launch before yt-dlp has been located.
   String? _backendProblem;
@@ -60,6 +64,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    _drop.start();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkBackend();
       // Drain before listening: a share that *launched* the app is
@@ -80,6 +85,7 @@ class _HomePageState extends State<HomePage> {
   void dispose() {
     _feedback?.removeListener(_onShareFeedback);
     _playlistPrompt?.removeListener(_onPendingPlaylist);
+    _drop.dispose();
     _urlController.dispose();
     if (Platform.isAndroid || Platform.isIOS) {
       // Otherwise the device is left immersive, or stuck in whatever
@@ -256,6 +262,22 @@ class _HomePageState extends State<HomePage> {
     await _addFromField();
   }
 
+  /// A link dragged onto the window, taken exactly as a paste is: into
+  /// the field, which opens so the busy state of a long playlist has
+  /// somewhere to show, and a link that will not take is left there to
+  /// correct. A plain video is added before the field is ever drawn.
+  Future<void> _addDropped(String text) async {
+    // Swapping the field's text mid-probe would show one link while
+    // another is being read.
+    if (_busy) {
+      _toast('Still reading the last link.');
+      return;
+    }
+    _urlController.text = text;
+    if (!_adding) setState(() => _adding = true);
+    await _addFromField();
+  }
+
   /// Reads a queue off another device's screen and takes it on.
   Future<void> _scanQueue() async {
     final scanned = await scanQueue(context);
@@ -363,7 +385,25 @@ class _HomePageState extends State<HomePage> {
         });
         _applySystemUi();
       },
-      child: _buildScaffold(services),
+      // Any pointer event at all means a drag held over the window has
+      // ended: the system keeps them for itself while one lasts.
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerHover: (_) => _drop.settle(),
+        onPointerDown: (_) => _drop.settle(),
+        child: Stack(
+          children: [
+            _buildScaffold(services),
+            Positioned.fill(
+              child: ValueListenableBuilder(
+                valueListenable: _drop.hovering,
+                builder: (context, hovering, _) =>
+                    _DropHint(visible: hovering),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -921,6 +961,49 @@ class _SetupBanner extends StatelessWidget {
           ),
           TextButton(onPressed: onOpenSettings, child: const Text('Fix')),
         ],
+      ),
+    );
+  }
+}
+
+/// Covers the window while a link is held over it, so letting go is not
+/// a guess. Never takes a pointer: a stale one must not block the app.
+class _DropHint extends StatelessWidget {
+  const _DropHint({required this.visible});
+
+  final bool visible;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return IgnorePointer(
+      child: AnimatedOpacity(
+        opacity: visible ? 1 : 0,
+        duration: const Duration(milliseconds: 120),
+        child: ColoredBox(
+          color: scheme.surface.withValues(alpha: 0.88),
+          child: Padding(
+            padding: const EdgeInsets.all(AppTheme.gutter),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border.all(color: scheme.primary, width: 2),
+                borderRadius: BorderRadius.circular(AppTheme.radius),
+              ),
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(LucideIcons.listPlus, size: 36, color: scheme.primary),
+                    const SizedBox(height: 12),
+                    Text('Drop to add to the queue',
+                        style: theme.textTheme.titleMedium),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
