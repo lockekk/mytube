@@ -165,6 +165,25 @@ class PlayerService extends ChangeNotifier {
   /// very thing the open is about to restore.
   bool _opening = false;
 
+  /// Where the last seek was sent, until a position report shows the
+  /// player has got there. Null when no seek is outstanding.
+  ///
+  /// mpv seeks asynchronously and goes on reporting the old place until
+  /// it lands. Taking those reports at face value undid the seek as far
+  /// as anyone could tell: two quick taps on forward each added ten
+  /// seconds to the same stale position and went ten between them, not
+  /// twenty, and the scrubber jumped back for a tick before going on.
+  Duration? _seekTarget;
+  DateTime _seekSentAt = DateTime(0);
+
+  /// How close a report has to come to [_seekTarget] to count as the
+  /// player having arrived.
+  static const _seekArrived = Duration(seconds: 1);
+
+  /// How long to wait for that before believing the reports anyway: a
+  /// seek that mpv dropped, or one clamped onto the end, never arrives.
+  static const _seekPatience = Duration(seconds: 2);
+
   /// What [playing] answers while an open is in flight, or null when
   /// none is.
   ///
@@ -475,7 +494,6 @@ class PlayerService extends ChangeNotifier {
       _publish();
     }));
     _subs.add(player.stream.position.listen((value) {
-      _position = value;
       final swap = _swapClock;
       if (swap != null && value > _swapFrom) {
         DebugLogger.log(_tag,
@@ -484,6 +502,8 @@ class PlayerService extends ChangeNotifier {
       }
       // The stream is working; it no longer needs watching.
       if (value > Duration.zero) _cancelStreamWatchdog();
+      if (_behindSeek(value)) return;
+      _position = value;
       final item = _current;
       if (item != null && !_opening) {
         _queue.rememberPosition(item.id, value.inSeconds);
@@ -681,6 +701,8 @@ class PlayerService extends ChangeNotifier {
     _current = item;
     _videoVisible = item.mode == PlaybackMode.video;
     _position = Duration.zero;
+    // A seek into the last item is not one this item will ever reach.
+    _seekTarget = null;
     _duration = Duration.zero;
     onCurrentChanged?.call(item.id);
     notifyListeners();
@@ -906,6 +928,9 @@ class PlayerService extends ChangeNotifier {
 
     _cancelStreamWatchdog();
     final at = _position;
+    // The file opens at [at], which already is wherever a seek in
+    // flight was heading; the stream it was sent to is going away.
+    _seekTarget = null;
     // A stream that never played still wants the file started: the user
     // asked for this item and has been staring at nothing since.
     final wasPlaying = _playing || _source == _Source.none;
@@ -1222,6 +1247,13 @@ class PlayerService extends ChangeNotifier {
     final clamped = to < Duration.zero
         ? Duration.zero
         : (_duration > Duration.zero && to > _duration ? _duration : to);
+    // Taken as done before the player has caught up, so a skip straight
+    // after this one adds to it rather than repeating it, and the
+    // scrubber moves on the tap rather than when mpv gets there.
+    _position = clamped;
+    _seekTarget = clamped;
+    _seekSentAt = DateTime.now();
+    notifyListeners();
     // A seek interrupts the sound anyway, so a stopped picture rides
     // along with it, if the app is on screen to show it.
     if (_foreground) await _unpark();
@@ -1229,8 +1261,20 @@ class PlayerService extends ChangeNotifier {
     // The one place position moves in a way the session cannot predict,
     // so tell it rather than leave the notification counting on from
     // where the track used to be.
-    _position = clamped;
     _publish();
+  }
+
+  /// Whether [reported] is the player still on its way to a seek, and
+  /// so not where playback is any more.
+  bool _behindSeek(Duration reported) {
+    final target = _seekTarget;
+    if (target == null) return false;
+    if ((reported - target).abs() <= _seekArrived ||
+        DateTime.now().difference(_seekSentAt) > _seekPatience) {
+      _seekTarget = null;
+      return false;
+    }
+    return true;
   }
 
   Future<void> skip(Duration by) => seek(_position + by);
@@ -1284,6 +1328,7 @@ class PlayerService extends ChangeNotifier {
     _videoWidth = null;
     _videoHeight = null;
     _position = Duration.zero;
+    _seekTarget = null;
     _duration = Duration.zero;
     onCurrentChanged?.call(null);
     _publish();
