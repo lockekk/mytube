@@ -1,12 +1,14 @@
 import 'dart:async';
+import 'dart:math';
 
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
-import '../../models/queue_item.dart';
 import '../../services/core/app_services.dart';
 import '../theme/app_theme.dart';
+import 'seek_burst.dart';
 import 'sleep_timer_sheet.dart';
 
 /// The player. Sits beside the queue on a wide screen, above it on a
@@ -41,6 +43,8 @@ class _PlayerPaneState extends State<PlayerPane> {
   /// reach for a second one, short enough that the picture is not
   /// half-covered for the rest of the video.
   static const _linger = Duration(seconds: 3);
+
+  static const _fade = Duration(milliseconds: 180);
 
   bool _controlsVisible = true;
   Timer? _hideTimer;
@@ -92,7 +96,8 @@ class _PlayerPaneState extends State<PlayerPane> {
     // frame is not worth keeping clear of them. Playing starts the
     // countdown again. A stopped picture is not worth keeping clear of
     // either, and its pause and seek are the free ways to have it back.
-    if (playing && !parked) {
+    // Listening, there is no picture at all to keep clear.
+    if (playing && !parked && video) {
       _scheduleHide();
     } else {
       _hideTimer?.cancel();
@@ -117,16 +122,75 @@ class _PlayerPaneState extends State<PlayerPane> {
     });
   }
 
-  /// A touch on the controls means they are in use, so the countdown
-  /// starts over rather than hiding them under the user's finger.
+  /// Brings the controls up if they are not, and restarts the countdown.
   void _keepVisible() {
     if (!_controlsVisible) setState(() => _controlsVisible = true);
     _scheduleHide();
   }
 
+  /// A finger on the controls holds them up until it lifts, so they do
+  /// not fade out from under a scrubber drag that outlasts the countdown.
+  void _hold() {
+    _hideTimer?.cancel();
+    if (!_controlsVisible) setState(() => _controlsVisible = true);
+  }
+
   void _toggleControls() {
+    // Listening, the controls cover nothing, and putting them away would
+    // only leave an empty box. A tap brings them back if a run of seeks
+    // took them away, and otherwise leaves them be.
+    if (!_services!.player.videoVisible) {
+      _keepVisible();
+      return;
+    }
     setState(() => _controlsVisible = !_controlsVisible);
     if (_controlsVisible) _scheduleHide();
+  }
+
+  /// A double tap on the player puts the controls away, as YouTube does.
+  /// The marker on the side is what answers the taps, and every tap after
+  /// the first two has to reach the picture rather than whichever button
+  /// it lands on.
+  void _onSeekStart() {
+    _hideTimer?.cancel();
+    if (_controlsVisible) setState(() => _controlsVisible = false);
+  }
+
+  /// The least height the controls are given, whatever the picture's:
+  /// room for the top row, the transport and the bottom row without
+  /// them running into each other.
+  static const _minControlsHeight = 180.0;
+
+  /// Where in the pane the controls go: across its full width, and
+  /// from the top of the picture to the bottom of it.
+  ///
+  /// A pane dragged taller than its video letterboxes it, and pinned to
+  /// the pane's own edges the scrubber sat in the black under the
+  /// picture rather than along the bottom of it, which is where YouTube
+  /// keeps it. YouTube's player box is always the video's own shape, so
+  /// its edges and the picture's are the same thing; here they are not.
+  /// Across, a tall video's pillarbox is room the transport can use, as
+  /// it is on YouTube, so only the height follows the picture.
+  ///
+  /// Listening takes the same band, over the ground standing where the
+  /// picture would be. Spread over the whole pane instead, every control
+  /// jumped up or down on the switch between the two, which looked like
+  /// the split itself moving.
+  static Rect _controlsBand(Size pane, double aspect) {
+    // The picture is fitted whole and centred, which is how media_kit's
+    // Video draws it.
+    final picture = min(pane.height, pane.width / aspect);
+    final height = min(pane.height, max(picture, _minControlsHeight));
+    return Rect.fromLTWH(0, (pane.height - height) / 2, pane.width, height);
+  }
+
+  /// Paused, the controls come back once the taps stop, as they would for
+  /// any pause: there is a still frame to look at and nothing to keep
+  /// clear. Listening, they come back regardless.
+  void _onSeekEnd() {
+    final player = _services?.player;
+    if (player == null || (player.playing && player.videoVisible)) return;
+    if (!_controlsVisible) setState(() => _controlsVisible = true);
   }
 
   /// Pointer movement summons the controls and restarts the countdown.
@@ -159,40 +223,16 @@ class _PlayerPaneState extends State<PlayerPane> {
     final item = player.current;
     if (item == null) return const SizedBox.shrink();
 
-    final scheme = Theme.of(context).colorScheme;
+    final video = player.videoVisible;
 
-    final controls = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _Scrubber(services: services),
-        _Transport(
-          services: services,
-          fullscreen: widget.fullscreen,
-          onToggleFullscreen: widget.onToggleFullscreen,
-        ),
-      ],
-    );
-
-    if (!player.videoVisible) {
-      // Listening: nothing to uncover, and controls that faded out would
-      // leave an empty panel behind them. They stay where they are, in
-      // their own row under the header.
-      final surface = _AudioHeader(item: item, expand: widget.expand);
-      return Container(
-        color: widget.fullscreen ? Colors.black : scheme.surfaceContainerLow,
-        child: Column(
-          mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
-          children: [
-            if (widget.expand) Expanded(child: surface) else surface,
-            controls,
-          ],
-        ),
-      );
-    }
-
-    // Over the picture, not under it: a strip of controls below the
-    // video is a strip of video the user does not get, which is what
-    // stopped fullscreen from being full.
+    // Laid out the way YouTube lays its player out, over the picture
+    // rather than under it: the frame dims, what is playing and how sits
+    // along the top, the transport across the middle where a thumb
+    // already rests, and the time and the scrubber along the bottom.
+    //
+    // Listening is the same player with a dark ground where the picture
+    // would be, not a layout of its own: switching to it and back moves
+    // nothing under the user's thumb.
     return Container(
       color: Colors.black,
       child: MouseRegion(
@@ -204,27 +244,100 @@ class _PlayerPaneState extends State<PlayerPane> {
         child: Stack(
           fit: widget.expand ? StackFit.expand : StackFit.loose,
           children: [
-            _VideoSurface(
+            _Surface(
               services: services,
               expand: widget.expand,
               onTap: _toggleControls,
+              onSeekStart: _onSeekStart,
+              onSeekEnd: _onSeekEnd,
             ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: IgnorePointer(
-                ignoring: !_controlsVisible,
-                child: AnimatedOpacity(
-                  opacity: _controlsVisible ? 1 : 0,
-                  duration: const Duration(milliseconds: 180),
-                  curve: Curves.easeOut,
-                  child: Listener(
-                    behavior: HitTestBehavior.translucent,
-                    onPointerDown: (_) => _keepVisible(),
-                    child: _ControlScrim(child: controls),
+            if (video)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: AnimatedOpacity(
+                    opacity: _controlsVisible ? 1 : 0,
+                    duration: _fade,
+                    curve: Curves.easeOut,
+                    child: const ColoredBox(color: _dim),
                   ),
                 ),
+              ),
+            Positioned.fill(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final pane = constraints.biggest;
+                  final band = _controlsBand(
+                    pane,
+                    player.videoAspect ?? 16 / 9,
+                  );
+                  return Stack(
+                    children: [
+                      // With the controls away, a hairline along the
+                      // bottom of the picture is all that is left saying
+                      // how far in the video is. Not in fullscreen,
+                      // where YouTube leaves the picture alone.
+                      if (video && !widget.fullscreen)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          top: band.bottom - 2,
+                          height: 2,
+                          child: IgnorePointer(
+                            child: AnimatedOpacity(
+                              opacity: _controlsVisible ? 0 : 1,
+                              duration: _fade,
+                              child: CustomPaint(
+                                painter: _BarPainter(
+                                  fraction: player.progress ?? 0,
+                                  inset: 0,
+                                  trackY: 1,
+                                  thickness: 2,
+                                  thumb: 0,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      Positioned.fromRect(
+                        rect: band,
+                        child: IgnorePointer(
+                          ignoring: !_controlsVisible,
+                          child: AnimatedOpacity(
+                            opacity: _controlsVisible ? 1 : 0,
+                            duration: _fade,
+                            curve: Curves.easeOut,
+                            // Translucent, and nothing in the controls
+                            // paints a ground of its own: a tap between
+                            // the buttons falls through to the picture,
+                            // so it puts the controls away and a double
+                            // tap there seeks.
+                            child: Listener(
+                              behavior: HitTestBehavior.translucent,
+                              onPointerDown: (_) => _hold(),
+                              onPointerUp: (_) => _scheduleHide(),
+                              onPointerCancel: (_) => _scheduleHide(),
+                              // Only against an edge of the screen does
+                              // the band need keeping clear of the
+                              // system bars and the camera cutout. Beside
+                              // the queue that is a no-op anyway: the
+                              // page's own SafeArea has taken the insets.
+                              child: SafeArea(
+                                top: band.top <= 0,
+                                bottom: band.bottom >= pane.height,
+                                child: _PlayerControls(
+                                  services: services,
+                                  fullscreen: widget.fullscreen,
+                                  onToggleFullscreen:
+                                      widget.onToggleFullscreen,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ],
@@ -234,59 +347,39 @@ class _PlayerPaneState extends State<PlayerPane> {
   }
 }
 
-/// Ground for the controls to stand on once they are over the picture.
+/// How far the picture darkens under the controls.
 ///
-/// Drawn on the video, the theme's on-surface colours have no surface
-/// left: over a bright frame they simply disappear. The wash darkens
-/// just enough to read against without blacking out the bottom of the
-/// video, and the colours inside it are forced to white.
-class _ControlScrim extends StatelessWidget {
-  const _ControlScrim({required this.child});
+/// Drawn on the video, the theme's own colours have no surface left:
+/// over a bright frame they simply disappear. So the whole frame dims,
+/// as YouTube's does, and everything on it is drawn in white.
+const _dim = Color(0x73000000);
 
-  final Widget child;
+/// Behind each button in the middle, so they still read on a frame the
+/// dimming has not darkened enough.
+const _buttonGround = Color(0x4D000000);
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0x00000000), Color(0xB3000000)],
-        ),
-      ),
-      child: Padding(
-        // Room for the gradient to come up out of nothing, so the
-        // controls do not sit on a visible edge.
-        padding: const EdgeInsets.only(top: 32),
-        child: Theme(
-          data: theme.copyWith(
-            colorScheme: theme.colorScheme.copyWith(
-              onSurface: Colors.white,
-              onSurfaceVariant: Colors.white,
-            ),
-            iconTheme: const IconThemeData(color: Colors.white),
-          ),
-          child: child,
-        ),
-      ),
-    );
-  }
-}
+/// The played part of the scrubber.
+const _played = AppTheme.seed;
 
-/// The picture, and the gestures on it.
+const _rates = [0.75, 1.0, 1.25, 1.5, 2.0];
+
+/// The picture, or the ground standing in for it while listening, and
+/// the gestures on it.
 ///
-/// Follows what every video app on the phone already does: a single tap
-/// summons the controls or dismisses them, a double tap on the left or
-/// right half steps back or forward. Play and pause is the button under
-/// the finger once the controls are up — tapping the picture for it, as
-/// this used to, leaves no gesture to bring them back with.
-class _VideoSurface extends StatefulWidget {
-  const _VideoSurface({
+/// Follows what YouTube does: a single tap summons the controls or
+/// dismisses them, and a double tap on the left or right half steps back
+/// or forward. Each tap after that, while they keep coming quickly, steps
+/// again, so three quick taps more go forty seconds, not ten. Play and
+/// pause is the button under the finger once the controls are up —
+/// tapping the picture for it, as this used to, leaves no gesture to
+/// bring them back with.
+class _Surface extends StatefulWidget {
+  const _Surface({
     required this.services,
     required this.expand,
     required this.onTap,
+    required this.onSeekStart,
+    required this.onSeekEnd,
   });
 
   final AppServices services;
@@ -295,74 +388,96 @@ class _VideoSurface extends StatefulWidget {
   /// Shows the controls, or puts them away again.
   final VoidCallback onTap;
 
+  /// A run of taps seeking has begun, or has stopped.
+  final VoidCallback onSeekStart;
+  final VoidCallback onSeekEnd;
+
   @override
-  State<_VideoSurface> createState() => _VideoSurfaceState();
+  State<_Surface> createState() => _SurfaceState();
 }
 
-class _VideoSurfaceState extends State<_VideoSurface> {
-  /// How far a double tap moves, matching the transport's own buttons.
-  static const _step = Duration(seconds: 10);
+class _SurfaceState extends State<_Surface> {
+  final _burst = SeekBurst();
+  bool _seeking = false;
 
-  /// Where the double tap landed. Only `onDoubleTapDown` carries a
-  /// position, so it is held for `onDoubleTap` to read.
-  Offset? _tapAt;
+  /// The first tap of what may be a double tap, waiting out the window
+  /// for a second one before it is taken as a single tap.
+  ///
+  /// Done by hand rather than with a double-tap recognizer, which only
+  /// ever pairs taps up: the third tap of a run would start a new pair
+  /// and be held back the whole window, so a run of quick taps came out
+  /// as a seek on every second one, late.
+  Timer? _pendingTap;
 
-  /// Which side to flash, and the timer that clears it. Double-tapping
-  /// a quiet or still moment otherwise looks like nothing happened.
-  bool? _flashForward;
-  Timer? _flashTimer;
+  @override
+  void initState() {
+    super.initState();
+    _burst.addListener(_onBurst);
+  }
 
   @override
   void dispose() {
-    _flashTimer?.cancel();
+    _pendingTap?.cancel();
+    _burst.dispose();
     super.dispose();
   }
 
-  void _handleDoubleTap(double width) {
-    final at = _tapAt;
-    if (at == null) return;
-    final forward = at.dx >= width / 2;
-    widget.services.player.skip(forward ? _step : -_step);
+  void _onBurst() {
+    if (_burst.active == _seeking) return;
+    _seeking = _burst.active;
+    _seeking ? widget.onSeekStart() : widget.onSeekEnd();
+  }
 
-    setState(() => _flashForward = forward);
-    _flashTimer?.cancel();
-    _flashTimer = Timer(const Duration(milliseconds: 450), () {
-      if (mounted) setState(() => _flashForward = null);
-    });
+  void _handleTapUp(TapUpDetails details, double width) {
+    final forward = details.localPosition.dx >= width / 2;
+    final second = _pendingTap?.isActive ?? false;
+    if (_burst.active || second) {
+      _pendingTap?.cancel();
+      unawaited(widget.services.player.skip(_burst.tap(forward: forward)));
+      return;
+    }
+    _pendingTap = Timer(kDoubleTapTimeout, _handleSingleTap);
+  }
+
+  void _handleSingleTap() {
+    final player = widget.services.player;
+    // While the picture is stopped, the tap is for the picture: the
+    // hint over it says so, and the controls are already up.
+    if (player.pictureParked) {
+      unawaited(player.showPicture());
+    } else {
+      widget.onTap();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final video = Video(
-      controller: widget.services.player.videoController,
-      controls: NoVideoControls,
-      // media_kit's own default is true, and it means this widget
-      // quietly pauses the player whenever the app leaves the screen —
-      // which is the one thing this app must never do. Playing on in
-      // the background is the whole point of the media session and the
-      // foreground service behind it.
-      //
-      // It was not silent, either: [PlayerService.setForeground] played
-      // again straight afterwards, so every trip to another app went
-      // pause-then-play within a tenth of a second, with the audio
-      // output torn down and rebuilt in between. That is audible.
-      // Leaving playback alone here is what makes it stop.
-      pauseUponEnteringBackgroundMode: false,
-    );
-
     final player = widget.services.player;
-    final parked = player.pictureParked;
+    final picture = !player.videoVisible
+        ? _AudioGround(aspect: player.videoAspect ?? 16 / 9)
+        : Video(
+            controller: widget.services.player.videoController,
+            controls: NoVideoControls,
+            // media_kit's own default is true, and it means this widget
+            // quietly pauses the player whenever the app leaves the screen —
+            // which is the one thing this app must never do. Playing on in
+            // the background is the whole point of the media session and the
+            // foreground service behind it.
+            //
+            // It was not silent, either: [PlayerService.setForeground] played
+            // again straight afterwards, so every trip to another app went
+            // pause-then-play within a tenth of a second, with the audio
+            // output torn down and rebuilt in between. That is audible.
+            // Leaving playback alone here is what makes it stop.
+            pauseUponEnteringBackgroundMode: false,
+          );
 
     return LayoutBuilder(
       builder: (context, constraints) => GestureDetector(
         // Opaque so the letterboxing either side of the picture takes
         // taps too, rather than only the picture itself.
         behavior: HitTestBehavior.opaque,
-        // While the picture is stopped, the tap is for the picture: the
-        // hint over it says so, and the controls are one more tap away.
-        onTap: parked ? () => unawaited(player.showPicture()) : widget.onTap,
-        onDoubleTapDown: (details) => _tapAt = details.localPosition,
-        onDoubleTap: () => _handleDoubleTap(constraints.maxWidth),
+        onTapUp: (details) => _handleTapUp(details, constraints.maxWidth),
         child: Container(
           color: Colors.black,
           width: double.infinity,
@@ -370,40 +485,302 @@ class _VideoSurfaceState extends State<_VideoSurface> {
             alignment: Alignment.center,
             children: [
               if (widget.expand)
-                video
+                picture
               else
                 // Stacked above a queue: a fixed 16:9 box, capped so a
                 // tall window cannot push the queue out of sight.
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxHeight: 320),
-                  child: AspectRatio(aspectRatio: 16 / 9, child: video),
+                  child: AspectRatio(aspectRatio: 16 / 9, child: picture),
                 ),
-              if (parked)
-                // Above centre: the controls stay up over a stopped
-                // picture, and at the centre the scrubber ran through it.
-                const Positioned.fill(
-                  child: IgnorePointer(
-                    child: Align(
-                      alignment: Alignment(0, -0.5),
-                      child: _PictureStopped(),
-                    ),
-                  ),
-                ),
-              if (_flashForward != null)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: Align(
-                      alignment: _flashForward!
-                          ? Alignment.centerRight
-                          : Alignment.centerLeft,
-                      child: _SeekFlash(forward: _flashForward!, step: _step),
-                    ),
-                  ),
-                ),
+              Positioned.fill(
+                child: IgnorePointer(child: _SeekRipple(burst: _burst)),
+              ),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Where the picture would be, while listening.
+///
+/// Exactly where: the picture's own shape, fitted and centred the way
+/// media_kit draws it, with the same black around it. Switching between
+/// listening and watching then changes the picture and nothing else.
+/// Dark like the ground under a video, so the white controls over it
+/// read the same.
+class _AudioGround extends StatelessWidget {
+  const _AudioGround({required this.aspect});
+
+  final double aspect;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: AspectRatio(
+        aspectRatio: aspect,
+        child: const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              radius: 1.2,
+              colors: [Color(0xFF2A2A30), Color(0xFF0E0E10)],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The band that lights up on the side being tapped, counting the run:
+/// "10 seconds", "20 seconds". Double-tapping a quiet or still moment
+/// otherwise looks like nothing happened.
+class _SeekRipple extends StatefulWidget {
+  const _SeekRipple({required this.burst});
+
+  final SeekBurst burst;
+
+  @override
+  State<_SeekRipple> createState() => _SeekRippleState();
+}
+
+class _SeekRippleState extends State<_SeekRipple>
+    with SingleTickerProviderStateMixin {
+  late final _arrows = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
+
+  /// What the run said last. Held after it ends, so the band can fade
+  /// out with its words still in it rather than go blank first.
+  bool _forward = true;
+  int _seconds = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.burst.addListener(_onBurst);
+  }
+
+  @override
+  void dispose() {
+    widget.burst.removeListener(_onBurst);
+    _arrows.dispose();
+    super.dispose();
+  }
+
+  void _onBurst() {
+    final burst = widget.burst;
+    setState(() {
+      if (burst.active) {
+        _forward = burst.forward;
+        _seconds = burst.total.inSeconds;
+      }
+    });
+    if (!burst.active) {
+      _arrows.stop();
+    } else if (!_arrows.isAnimating) {
+      _arrows.repeat();
+    }
+  }
+
+  /// The three arrows light one after another, in the direction of the
+  /// seek.
+  double _arrowOpacity(int i) {
+    final phase = (_arrows.value - i / 3) % 1.0;
+    return phase < 1 / 3 ? 1.0 : 0.35;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const shadow = [Shadow(color: Colors.black54, blurRadius: 4)];
+    return AnimatedOpacity(
+      opacity: widget.burst.active ? 1 : 0,
+      duration: const Duration(milliseconds: 250),
+      child: _seconds == 0
+          ? null
+          : ClipPath(
+              clipper: _BandClipper(forward: _forward),
+              child: ColoredBox(
+                color: const Color(0x33FFFFFF),
+                child: Align(
+                  // The middle of the band: it runs from the 0.6 mark
+                  // to the edge.
+                  alignment: Alignment(_forward ? 0.6 : -0.6, 0),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Transform.flip(
+                        flipX: !_forward,
+                        child: AnimatedBuilder(
+                          animation: _arrows,
+                          builder: (context, _) => Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (var i = 0; i < 3; i++)
+                                Opacity(
+                                  opacity: _arrowOpacity(i),
+                                  // The glyph has room either side of
+                                  // it; narrowed, the three close up
+                                  // into one mark.
+                                  child: const Align(
+                                    widthFactor: 0.55,
+                                    child: Icon(
+                                      Icons.play_arrow_rounded,
+                                      size: 20,
+                                      color: Colors.white,
+                                      shadows: shadow,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '$_seconds seconds',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          shadows: shadow,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+/// The shape of [_SeekRipple]: an oval a whole picture wide, standing
+/// mostly off the edge, so what is left on screen is a band whose inner
+/// side bows toward the middle.
+class _BandClipper extends CustomClipper<Path> {
+  const _BandClipper({required this.forward});
+
+  final bool forward;
+
+  @override
+  Path getClip(Size size) {
+    final left = forward ? size.width * 0.6 : -size.width * 0.6;
+    return Path()
+      ..addOval(
+        Rect.fromLTWH(left, -size.height * 0.25, size.width, size.height * 1.5),
+      );
+  }
+
+  @override
+  bool shouldReclip(_BandClipper oldClipper) => oldClipper.forward != forward;
+}
+
+/// Everything drawn over the picture while the controls are up.
+class _PlayerControls extends StatelessWidget {
+  const _PlayerControls({
+    required this.services,
+    required this.fullscreen,
+    required this.onToggleFullscreen,
+  });
+
+  final AppServices services;
+  final bool fullscreen;
+  final VoidCallback onToggleFullscreen;
+
+  @override
+  Widget build(BuildContext context) {
+    final player = services.player;
+    final item = player.current;
+    // The app bar names the video everywhere but fullscreen, which has
+    // no app bar; there the name moves onto the picture, as YouTube's
+    // does.
+    final title =
+        fullscreen && item != null && item.hasTitle ? item.title : null;
+
+    return Stack(
+      children: [
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 4, 0),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (title != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      if (player.pictureParked)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: _PictureStopped(
+                            onTap: () => unawaited(player.showPicture()),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                // Parking the app for listening with the screen off is
+                // a setting of how it plays, so it sits with speed. Both
+                // are the same square and centred on one line; a row
+                // aligned to the top put the shorter one's middle higher.
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (player.videoVisible)
+                      IconButton(
+                        tooltip: 'Listen only',
+                        color: Colors.white,
+                        onPressed: () => player.setVideoVisible(false),
+                        icon: const Icon(LucideIcons.headphones, size: 20),
+                      )
+                    else if (item != null && !item.audioOnlyFile)
+                      IconButton(
+                        tooltip: 'Show video',
+                        color: Colors.white,
+                        onPressed: () => player.setVideoVisible(true),
+                        icon: const Icon(LucideIcons.video, size: 20),
+                      ),
+                    _SpeedMenu(services: services),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        Center(child: _CenterTransport(services: services)),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: _BottomBar(
+            services: services,
+            fullscreen: fullscreen,
+            onToggleFullscreen: onToggleFullscreen,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -415,74 +792,46 @@ class _VideoSurfaceState extends State<_VideoSurface> {
 /// frame over sound that is plainly still playing, which reads as the
 /// video having hung.
 class _PictureStopped extends StatelessWidget {
-  const _PictureStopped();
+  const _PictureStopped({required this.onTap});
+
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(LucideIcons.video, size: 22, color: Colors.white),
-            SizedBox(height: 6),
-            Text(
-              'Tap to show the picture',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            SizedBox(height: 2),
-            Text(
-              'Stopped while you were away, to save battery',
-              style: TextStyle(color: Colors.white70, fontSize: 11),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// The marker that appears on the side a double tap landed on.
-class _SeekFlash extends StatelessWidget {
-  const _SeekFlash({required this.forward, required this.step});
-
-  final bool forward;
-  final Duration step;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 28),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.55),
-          shape: BoxShape.circle,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
+    return Material(
+      color: Colors.black.withValues(alpha: 0.6),
+      borderRadius: BorderRadius.circular(AppTheme.radius),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppTheme.radius),
+        child: const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                forward ? LucideIcons.chevronsRight : LucideIcons.chevronsLeft,
-                size: 22,
-                color: Colors.white,
-              ),
-              Text(
-                '${step.inSeconds}s',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
+              Icon(LucideIcons.video, size: 18, color: Colors.white),
+              SizedBox(width: 10),
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Tap to show the picture',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    SizedBox(height: 2),
+                    Text(
+                      'Stopped while you were away, to save battery',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Colors.white70, fontSize: 11),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -493,87 +842,235 @@ class _SeekFlash extends StatelessWidget {
   }
 }
 
-/// The stand-in for the video surface while listening.
-class _AudioHeader extends StatelessWidget {
-  const _AudioHeader({required this.item, required this.expand});
+/// The speed, as the rate itself: "1x", "1.5x".
+///
+/// Not behind a gear, as YouTube keeps it. The app bar right above
+/// already has a gear, for the app's settings, and a second one on the
+/// picture read as the same thing twice. The rate is also worth seeing
+/// at all times: a video playing fast with nothing on screen saying so
+/// is easy to mistake for a fault.
+class _SpeedMenu extends StatelessWidget {
+  const _SpeedMenu({required this.services});
 
-  final QueueItem item;
-  final bool expand;
+  final AppServices services;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
-    // Given room, show it large; stacked above a queue, stay compact —
-    // that space belongs to the queue.
-    if (expand) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(LucideIcons.music, size: 48, color: scheme.primary),
-              const SizedBox(height: 16),
-              Text(
-                item.title,
-                textAlign: TextAlign.center,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleMedium,
+    final player = services.player;
+    final rate = player.rate;
+    return PopupMenuButton<double>(
+      tooltip: 'Playback speed',
+      initialValue: rate,
+      onSelected: player.setRate,
+      itemBuilder: (context) => [
+        const PopupMenuItem(
+          enabled: false,
+          height: 32,
+          child: Text('Playback speed'),
+        ),
+        for (final value in _rates)
+          CheckedPopupMenuItem(
+            value: value,
+            checked: value == rate,
+            child: Text(value == 1.0 ? 'Normal' : _rateLabel(value)),
+          ),
+      ],
+      // The same 48 square as the icon button beside it, so the two
+      // share a centre line.
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              border: Border.all(color: Colors.white, width: 1.5),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              _rateLabel(rate),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                height: 1.2,
               ),
-              const SizedBox(height: 6),
-              Text(
-                'Audio only',
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-            ],
+            ),
           ),
         ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppTheme.gutter,
-        12,
-        AppTheme.gutter,
-        2,
       ),
+    );
+  }
+
+  /// "1x" and "2x" rather than "1.0x" and "2.0x".
+  static String _rateLabel(double rate) => rate == rate.roundToDouble()
+      ? '${rate.toInt()}x'
+      : '${rate}x';
+}
+
+/// Previous, back, play, forward, next, across the middle of the picture.
+///
+/// YouTube's own middle row is only previous, play and next, with the
+/// steps left to the double tap. The step buttons stay here as well: on a
+/// desktop a double click is no gesture anyone looks for, and the buttons
+/// count a run of quick taps the same way the double tap does.
+class _CenterTransport extends StatelessWidget {
+  const _CenterTransport({required this.services});
+
+  final AppServices services;
+
+  static ButtonStyle _round(double size) => IconButton.styleFrom(
+        fixedSize: Size.square(size),
+        minimumSize: Size.square(size),
+        padding: EdgeInsets.zero,
+        backgroundColor: _buttonGround,
+        disabledBackgroundColor: _buttonGround,
+        foregroundColor: Colors.white,
+        disabledForegroundColor: Colors.white38,
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final player = services.player;
+    final side = _round(48);
+    // Scaled down rather than wrapped or clipped when the pane is
+    // dragged narrower than the row.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
       child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: scheme.primary.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
-            ),
-            child: Icon(LucideIcons.music, size: 18, color: scheme.primary),
+          IconButton(
+            tooltip: 'Previous',
+            style: side,
+            onPressed: player.hasPrevious ? player.skipToPrevious : null,
+            icon: const Icon(Icons.skip_previous_rounded, size: 30),
           ),
           const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  item.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-                ),
-                Text(
-                  'Audio only',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
+          _SeekButton(
+            services: services,
+            forward: false,
+            size: 28,
+            style: side,
+          ),
+          const SizedBox(width: 16),
+          IconButton(
+            tooltip: player.playing ? 'Pause' : 'Play',
+            style: _round(68),
+            onPressed: player.togglePlayPause,
+            icon: Icon(
+              player.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              size: 44,
+            ),
+          ),
+          const SizedBox(width: 16),
+          _SeekButton(
+            services: services,
+            forward: true,
+            size: 28,
+            style: side,
+          ),
+          const SizedBox(width: 12),
+          IconButton(
+            tooltip: 'Next',
+            style: side,
+            onPressed: player.hasNext ? player.skipToNext : null,
+            icon: const Icon(Icons.skip_next_rounded, size: 30),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Back or forward ten seconds, and ten more for each quick tap after.
+/// The number in the arrow counts the run up as it goes, the way the
+/// double tap's band does.
+class _SeekButton extends StatefulWidget {
+  const _SeekButton({
+    required this.services,
+    required this.forward,
+    required this.size,
+    this.style,
+  });
+
+  final AppServices services;
+  final bool forward;
+  final double size;
+  final ButtonStyle? style;
+
+  @override
+  State<_SeekButton> createState() => _SeekButtonState();
+}
+
+class _SeekButtonState extends State<_SeekButton> {
+  final _burst = SeekBurst();
+
+  @override
+  void dispose() {
+    _burst.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final step = _burst.step.inSeconds;
+    return ListenableBuilder(
+      listenable: _burst,
+      builder: (context, _) => IconButton(
+        tooltip: widget.forward ? 'Forward ${step}s' : 'Back ${step}s',
+        style: widget.style,
+        onPressed: () => unawaited(
+          widget.services.player.skip(_burst.tap(forward: widget.forward)),
+        ),
+        icon: _SeekGlyph(
+          forward: widget.forward,
+          seconds: _burst.active ? _burst.total.inSeconds : step,
+          size: widget.size,
+        ),
+      ),
+    );
+  }
+}
+
+/// A round arrow with a number of seconds inside it, like Material's
+/// `replay_10`, except that the number can change.
+class _SeekGlyph extends StatelessWidget {
+  const _SeekGlyph({
+    required this.forward,
+    required this.seconds,
+    required this.size,
+  });
+
+  final bool forward;
+  final int seconds;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = IconTheme.of(context).color;
+    return SizedBox.square(
+      dimension: size,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Transform.flip(
+            flipX: forward,
+            child: Icon(Icons.replay_rounded, size: size),
+          ),
+          Padding(
+            // The ring of the arrow sits a little below the middle of
+            // its box.
+            padding: EdgeInsets.only(top: size * 0.1),
+            child: Text(
+              '$seconds',
+              style: TextStyle(
+                color: color,
+                fontSize: size * (seconds < 100 ? 0.3 : 0.24),
+                fontWeight: FontWeight.w700,
+                height: 1,
+              ),
             ),
           ),
         ],
@@ -582,91 +1079,10 @@ class _AudioHeader extends StatelessWidget {
   }
 }
 
-class _Scrubber extends StatefulWidget {
-  const _Scrubber({required this.services});
-
-  final AppServices services;
-
-  @override
-  State<_Scrubber> createState() => _ScrubberState();
-}
-
-class _ScrubberState extends State<_Scrubber> {
-  /// Where the finger is, while it is down.
-  ///
-  /// Non-null means the user owns the thumb and the position stream must
-  /// not move it. Without this the thumb showed whatever the player last
-  /// reported, which lags the finger and keeps advancing as playback
-  /// continues — so it wandered during the drag and carried on after
-  /// release, while every tick fired another seek.
-  double? _dragMs;
-
-  @override
-  Widget build(BuildContext context) {
-    final player = widget.services.player;
-    final max = player.duration.inMilliseconds.toDouble();
-    final live = player.position.inMilliseconds.clamp(
-      0,
-      player.duration.inMilliseconds,
-    );
-    final value = _dragMs ?? live.toDouble();
-    final shown = Duration(milliseconds: value.round());
-    final scheme = Theme.of(context).colorScheme;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SliderTheme(
-          data: SliderTheme.of(context).copyWith(
-            trackHeight: 3,
-            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-            overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
-          ),
-          child: Slider(
-            // A zero-length media has nothing to drag, and Slider
-            // rejects max == min.
-            value: max <= 0 ? 0 : value.clamp(0, max),
-            max: max <= 0 ? 1 : max,
-            onChangeStart: max <= 0 ? null : (v) => setState(() => _dragMs = v),
-            onChanged: max <= 0 ? null : (v) => setState(() => _dragMs = v),
-            // One seek, on release. Seeking every tick of the drag made
-            // the player chase the finger and never catch up.
-            onChangeEnd: max <= 0
-                ? null
-                : (v) async {
-                    await player.seek(Duration(milliseconds: v.round()));
-                    // Only now: releasing the thumb before the seek has
-                    // landed would snap it back to the old position for
-                    // a frame.
-                    if (mounted) setState(() => _dragMs = null);
-                  },
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppTheme.gutter + 4),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              // Follows the thumb, so a drag reads out where it is
-              // heading rather than where playback still is.
-              Text(
-                formatRemaining(shown),
-                style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-              ),
-              Text(
-                formatRemaining(player.duration),
-                style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _Transport extends StatelessWidget {
-  const _Transport({
+/// The time, fullscreen, and the scrubber under them, along the bottom of
+/// the picture.
+class _BottomBar extends StatefulWidget {
+  const _BottomBar({
     required this.services,
     required this.fullscreen,
     required this.onToggleFullscreen,
@@ -676,130 +1092,173 @@ class _Transport extends StatelessWidget {
   final bool fullscreen;
   final VoidCallback onToggleFullscreen;
 
-  static const _rates = [0.75, 1.0, 1.25, 1.5, 2.0];
+  @override
+  State<_BottomBar> createState() => _BottomBarState();
+}
 
-  /// Width reserved on each side of the transport. Both flanks get it
-  /// whether or not they have anything in them, which is what keeps the
-  /// play button on the centre line.
-  static const _flank = 74.0;
+class _BottomBarState extends State<_BottomBar> {
+  /// The height the scrubber takes up, far more than it draws, so it can
+  /// be caught with a thumb rather than a fingernail.
+  static const _barHeight = 24.0;
+
+  /// Where the finger is along the bar, 0 to 1, while it is down.
+  ///
+  /// Non-null means the user owns the thumb and the position stream must
+  /// not move it; see [_ScrubberState._dragMs].
+  double? _drag;
+
+  void _dragTo(double fraction) => setState(() => _drag = fraction);
+
+  void _release() {
+    final drag = _drag;
+    if (drag == null) return;
+    final player = widget.services.player;
+    // One seek, on release. Seeking every tick of the drag made the
+    // player chase the finger and never catch up.
+    unawaited(player.seek(player.duration * drag));
+    // The player takes the target as its position straight away, so the
+    // thumb can be handed back now without snapping to where it was.
+    setState(() => _drag = null);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final player = services.player;
-    final item = player.current;
-    final scheme = Theme.of(context).colorScheme;
-    final canShowVideo = item != null && !item.audioOnlyFile;
+    final player = widget.services.player;
+    final total = player.duration;
+    final enabled = total > Duration.zero;
+    final fraction = _drag ?? player.progress ?? 0;
+    // Follows the thumb, so a drag reads out where it is heading rather
+    // than where playback still is.
+    final shown = _drag == null ? player.position : total * fraction;
+    final fullscreen = widget.fullscreen;
+    // YouTube runs the bar edge to edge under a picture in the page, and
+    // in from the edges in fullscreen, where it no longer meets anything.
+    final inset = fullscreen ? 16.0 : 0.0;
 
-    // Equal spacers only centre the transport when what flanks it is
-    // the same width, and it was not: one button on the left against
-    // fullscreen plus the speed menu on the right, which pushed play
-    // left of centre. Both flanks are now pinned to the same width, so
-    // the play button lands on the true middle of the pane — and it
-    // stays a single Row, so nothing can overlap the way a Stack did
-    // at phone width.
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 2, 4, 6),
-      child: Row(
-        children: [
-          // Parking the app for listening with the screen off is a
-          // transport-level action, so it sits with the transport.
-          SizedBox(
-            width: _flank,
-            child: canShowVideo
-                ? Align(
-                    alignment: Alignment.centerLeft,
-                    child: IconButton(
-                      tooltip: player.videoVisible
-                          ? 'Listen only'
-                          : 'Show video',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () =>
-                          player.setVideoVisible(!player.videoVisible),
-                      icon: Icon(
-                        player.videoVisible
-                            ? LucideIcons.music
-                            : LucideIcons.video,
-                        size: 17,
-                      ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(left: fullscreen ? 16 : 12, right: 4),
+          child: Row(
+            children: [
+              Text.rich(
+                TextSpan(
+                  text: formatRemaining(shown),
+                  children: [
+                    TextSpan(
+                      text: '  /  ${formatRemaining(total)}',
+                      style: const TextStyle(color: Colors.white70),
                     ),
-                  )
-                : null,
-          ),
-          const Spacer(),
-          IconButton(
-            tooltip: 'Previous',
-            visualDensity: VisualDensity.compact,
-            onPressed: player.hasPrevious ? player.skipToPrevious : null,
-            icon: const Icon(LucideIcons.skipBack, size: 18),
-          ),
-          IconButton(
-            tooltip: 'Back 10s',
-            visualDensity: VisualDensity.compact,
-            onPressed: () => player.skip(const Duration(seconds: -10)),
-            icon: const Icon(Icons.replay_10, size: 22),
-          ),
-          IconButton.filled(
-            tooltip: player.playing ? 'Pause' : 'Play',
-            iconSize: 22,
-            onPressed: player.togglePlayPause,
-            icon: Icon(player.playing ? LucideIcons.pause : LucideIcons.play),
-          ),
-          IconButton(
-            tooltip: 'Forward 10s',
-            visualDensity: VisualDensity.compact,
-            // Matches the back step. The podcast convention pairs a
-            // short step back with a long one forward to clear ad
-            // breaks; there are none here, so the two are the same
-            // size and the control behaves the same in both hands.
-            onPressed: () => player.skip(const Duration(seconds: 10)),
-            icon: const Icon(Icons.forward_10, size: 22),
-          ),
-          IconButton(
-            tooltip: 'Next',
-            visualDensity: VisualDensity.compact,
-            onPressed: player.hasNext ? player.skipToNext : null,
-            icon: const Icon(LucideIcons.skipForward, size: 18),
-          ),
-          const Spacer(),
-          SizedBox(
-            width: _flank,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                IconButton(
-                  tooltip: fullscreen ? 'Leave fullscreen' : 'Fullscreen',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: onToggleFullscreen,
-                  icon: Icon(
-                    fullscreen ? LucideIcons.minimize : LucideIcons.maximize,
-                    size: 16,
-                  ),
-                ),
-                PopupMenuButton<double>(
-                  tooltip: 'Playback speed',
-                  initialValue: player.rate,
-                  onSelected: player.setRate,
-                  itemBuilder: (context) => [
-                    for (final rate in _rates)
-                      PopupMenuItem(value: rate, child: Text('${rate}x')),
                   ],
-                  child: SizedBox(
-                    width: 34,
-                    child: Text(
-                      '${player.rate}x',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
+                ),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+              const Spacer(),
+              IconButton(
+                tooltip: fullscreen ? 'Leave fullscreen' : 'Fullscreen',
+                color: Colors.white,
+                onPressed: widget.onToggleFullscreen,
+                icon: Icon(
+                  fullscreen ? LucideIcons.minimize : LucideIcons.maximize,
+                  size: 18,
+                ),
+              ),
+            ],
+          ),
+        ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth - 2 * inset;
+            double at(Offset local) =>
+                width <= 0 ? 0 : ((local.dx - inset) / width).clamp(0.0, 1.0);
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onHorizontalDragStart:
+                  enabled ? (d) => _dragTo(at(d.localPosition)) : null,
+              onHorizontalDragUpdate:
+                  enabled ? (d) => _dragTo(at(d.localPosition)) : null,
+              onHorizontalDragEnd: enabled ? (_) => _release() : null,
+              onHorizontalDragCancel:
+                  enabled ? () => setState(() => _drag = null) : null,
+              onTapUp: enabled
+                  ? (d) {
+                      _dragTo(at(d.localPosition));
+                      _release();
+                    }
+                  : null,
+              child: SizedBox(
+                height: _barHeight,
+                width: double.infinity,
+                child: CustomPaint(
+                  painter: _BarPainter(
+                    fraction: fraction,
+                    inset: inset,
+                    // Low in its strip under a picture in the page, so
+                    // the bar sits near the edge the way YouTube's does,
+                    // with the thumb still clear of it.
+                    trackY: fullscreen ? _barHeight / 2 : _barHeight - 8,
+                    thickness: _drag == null ? 3 : 4,
+                    thumb: _drag == null ? 6 : 8,
                   ),
                 ),
-              ],
-            ),
-          ),
-        ],
-      ),
+              ),
+            );
+          },
+        ),
+        if (fullscreen) const SizedBox(height: 12),
+      ],
     );
   }
+}
+
+/// A progress bar: the played part in red, the rest faint, and a thumb
+/// at the join when [thumb] is above zero.
+class _BarPainter extends CustomPainter {
+  const _BarPainter({
+    required this.fraction,
+    required this.inset,
+    required this.trackY,
+    required this.thickness,
+    required this.thumb,
+  });
+
+  final double fraction;
+  final double inset;
+
+  /// The middle of the track, from the top of the painted area.
+  final double trackY;
+  final double thickness;
+
+  /// The thumb's radius.
+  final double thumb;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final left = inset;
+    final right = size.width - inset;
+    final x = left + (right - left) * fraction.clamp(0.0, 1.0);
+    final top = trackY - thickness / 2;
+    final bottom = trackY + thickness / 2;
+    final played = Paint()..color = _played;
+    canvas.drawRect(
+      Rect.fromLTRB(left, top, right, bottom),
+      Paint()..color = const Color(0x4DFFFFFF),
+    );
+    canvas.drawRect(Rect.fromLTRB(left, top, x, bottom), played);
+    if (thumb > 0) canvas.drawCircle(Offset(x, trackY), thumb, played);
+  }
+
+  @override
+  bool shouldRepaint(_BarPainter oldDelegate) =>
+      oldDelegate.fraction != fraction ||
+      oldDelegate.inset != inset ||
+      oldDelegate.trackY != trackY ||
+      oldDelegate.thickness != thickness ||
+      oldDelegate.thumb != thumb;
 }

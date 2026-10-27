@@ -638,13 +638,15 @@ class _HomePageState extends State<HomePage> {
         // wrong it is a far better guess than a flat half the screen —
         // that gap is one of the moves the pane used to make on its way
         // to the size it was always going to settle at.
-        final fit = player.videoVisible
-            ? SplitView.fitRatio(
-                axis: axis,
-                space: space,
-                aspect: player.videoAspect ?? 16 / 9,
-              )
-            : null;
+        //
+        // Listening keeps the same box. It is the same player with the
+        // picture switched off, and the pane jumping to another size on
+        // the switch moved every control out from under the thumb.
+        final fit = SplitView.fitRatio(
+          axis: axis,
+          space: space,
+          aspect: player.videoAspect ?? 16 / 9,
+        );
 
         return SplitView(
           axis: axis,
