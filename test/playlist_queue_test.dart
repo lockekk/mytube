@@ -36,6 +36,9 @@ class _FakeBackend implements YtdlpBackend {
   Future<String> update() async => '';
 
   @override
+  Future<Map<Resolution, String>> resolutions(String url) async => {};
+
+  @override
   Future<StreamSource> resolveStream(String url, PlaybackMode mode) async =>
       throw UnimplementedError();
 
@@ -46,6 +49,7 @@ class _FakeBackend implements YtdlpBackend {
     required PlaybackMode mode,
     required DownloadQuality quality,
     bool preferH264 = false,
+    String? format,
     void Function(YtdlpProgress)? onProgress,
   }) =>
       throw UnimplementedError();
@@ -166,7 +170,7 @@ void main() {
       final result = await queue.add(_playlistUrl);
 
       expect(result.outcome, AddOutcome.failed);
-      expect(result.message, 'This playlist is private');
+      expect(result.message, 'This playlist is private.');
       expect(queue.items, isEmpty);
     });
   });

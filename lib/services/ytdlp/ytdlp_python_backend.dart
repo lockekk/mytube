@@ -13,6 +13,7 @@ import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
 import 'merged_progress.dart';
 import 'playlist_probe.dart';
+import 'resolution_probe.dart';
 import 'stream_probe.dart';
 import 'ytdlp_backend.dart';
 
@@ -209,6 +210,21 @@ class YtdlpPythonBackend implements YtdlpBackend {
   }
 
   @override
+  Future<Map<Resolution, String>> resolutions(String url) async {
+    final result = await _call('streamUrl', {
+      'url': url,
+      'format': ResolutionProbe.format,
+      'prints': ResolutionProbe.prints,
+    });
+    final formats = ResolutionProbe.parse(result['out'] as String? ?? '');
+    if (formats == null) {
+      throw const YtdlpException('Could not read the qualities on offer.');
+    }
+    // Not asked of the device, unlike Android: every format counts.
+    return ResolutionProbe.best(formats);
+  }
+
+  @override
   Future<PlaylistInfo> expand(String url) async {
     const limit = YtdlpBackend.maxPlaylistEntries;
     final result = await _call('expand', {
@@ -236,6 +252,7 @@ class YtdlpPythonBackend implements YtdlpBackend {
     required PlaybackMode mode,
     required DownloadQuality quality,
     bool preferH264 = false,
+    String? format,
     void Function(YtdlpProgress)? onProgress,
   }) {
     final id = 'dl-${_nextId++}';
@@ -251,6 +268,7 @@ class YtdlpPythonBackend implements YtdlpBackend {
           'directory': directory,
           'audioOnly': mode == PlaybackMode.audio,
           'sort': quality.sortSpec(mode, preferH264: preferH264),
+          'format': ?format,
         },
         id: id,
         onProgress: (e) {

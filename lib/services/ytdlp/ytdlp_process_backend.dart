@@ -9,6 +9,7 @@ import '../core/debug_logger.dart';
 import 'desktop_tools.dart';
 import 'merged_progress.dart';
 import 'playlist_probe.dart';
+import 'resolution_probe.dart';
 import 'stream_probe.dart';
 import 'ytdlp_backend.dart';
 
@@ -59,6 +60,7 @@ class YtdlpProcessBackend implements YtdlpBackend {
     required PlaybackMode mode,
     required DownloadQuality quality,
     bool preferH264 = false,
+    String? format,
     void Function(YtdlpProgress)? onProgress,
   }) {
     final completer = Completer<YtdlpResult>();
@@ -80,6 +82,7 @@ class YtdlpProcessBackend implements YtdlpBackend {
         mode: mode,
         quality: quality,
         preferH264: preferH264,
+        format: format,
         ffmpeg: tools.ffmpegPath,
       );
       // Whether this run fetches one file or two is decided by the same
@@ -257,6 +260,26 @@ class YtdlpProcessBackend implements YtdlpBackend {
   }
 
   @override
+  Future<Map<Resolution, String>> resolutions(String url) async {
+    final tools = DesktopTools.instance;
+    await tools.resolve();
+    final bin = tools.ytdlpPath;
+    if (bin == null) {
+      throw const YtdlpException('yt-dlp not found on this system');
+    }
+    final proc = await Process.run(
+        bin, [...tools.jsRuntimeArgs, ...ResolutionProbe.args(url)],
+        stdoutEncoding: utf8, stderrEncoding: utf8);
+    // A computer decodes whatever YouTube serves, in software if need be.
+    final formats = ResolutionProbe.parse(proc.stdout as String? ?? '');
+    if (formats != null) return ResolutionProbe.best(formats);
+    final stderr = (proc.stderr as String? ?? '').trim();
+    throw YtdlpException(stderr.isEmpty
+        ? 'Could not read the qualities on offer.'
+        : stderr.split('\n').last.trim());
+  }
+
+  @override
   Future<PlaylistInfo> expand(String url) async {
     final tools = DesktopTools.instance;
     await tools.resolve();
@@ -308,6 +331,7 @@ class YtdlpProcessBackend implements YtdlpBackend {
     required PlaybackMode mode,
     required DownloadQuality quality,
     required bool preferH264,
+    required String? format,
     required String? ffmpeg,
   }) {
     final sep = Platform.pathSeparator;
@@ -329,7 +353,8 @@ class YtdlpProcessBackend implements YtdlpBackend {
       // that did. Must match the Kotlin side's template exactly.
       'before_dl:$_metaPrefix%(id)s\t%(duration)s\t%(webpage_url)s\t%(title)s',
       '-o', '$directory$sep%(title).200B [%(id)s].%(ext)s',
-      ..._formatArgs(mode, quality, ffmpeg, preferH264: preferH264),
+      ..._formatArgs(mode, quality, ffmpeg,
+          preferH264: preferH264, format: format),
       '--',
       url.trim(),
     ];
@@ -342,6 +367,7 @@ class YtdlpProcessBackend implements YtdlpBackend {
     DownloadQuality quality,
     String? ffmpeg, {
     required bool preferH264,
+    String? format,
   }) {
     if (mode == PlaybackMode.audio) {
       return <String>[
@@ -355,11 +381,12 @@ class YtdlpProcessBackend implements YtdlpBackend {
     if (ffmpeg == null) {
       // Without ffmpeg to mux separate streams, the best pre-merged file
       // is the ceiling — well below the true best on most YouTube videos.
-      return <String>['-f', 'b'];
+      // A size asked for by name is still asked for, and fails honestly.
+      return <String>['-f', format ?? 'b'];
     }
     return <String>[
       '--ffmpeg-location', ffmpeg,
-      '-f', 'bestvideo+bestaudio/best',
+      '-f', format ?? 'bestvideo+bestaudio/best',
       '-S', quality.sortSpec(mode, preferH264: preferH264),
       '--merge-output-format', 'mp4',
     ];

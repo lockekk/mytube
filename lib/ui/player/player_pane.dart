@@ -6,7 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../models/queue_item.dart';
 import '../../services/core/app_services.dart';
+import '../../services/ytdlp/ytdlp_backend.dart';
+import '../../services/ytdlp/ytdlp_errors.dart';
 import '../theme/app_theme.dart';
 import 'seek_burst.dart';
 import 'sleep_timer_sheet.dart';
@@ -741,27 +744,14 @@ class _PlayerControls extends StatelessWidget {
                     ],
                   ),
                 ),
-                // Parking the app for listening with the screen off is
-                // a setting of how it plays, so it sits with speed. Both
-                // are the same square and centred on one line; a row
-                // aligned to the top put the shorter one's middle higher.
+                // Quality, sound only among them, and speed are both how
+                // it plays, so they sit together. Both are the same
+                // square and centred on one line; a row aligned to the
+                // top put the shorter one's middle higher.
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (player.videoVisible)
-                      IconButton(
-                        tooltip: 'Listen only',
-                        color: Colors.white,
-                        onPressed: () => player.setVideoVisible(false),
-                        icon: const Icon(LucideIcons.headphones, size: 20),
-                      )
-                    else if (item != null && !item.audioOnlyFile)
-                      IconButton(
-                        tooltip: 'Show video',
-                        color: Colors.white,
-                        onPressed: () => player.setVideoVisible(true),
-                        icon: const Icon(LucideIcons.video, size: 20),
-                      ),
+                    _QualityMenu(services: services),
                     _SpeedMenu(services: services),
                   ],
                 ),
@@ -842,6 +832,407 @@ class _PictureStopped extends StatelessWidget {
   }
 }
 
+/// What an entry of [_QualityMenu] asks for, besides a [Resolution].
+enum _Keep {
+  /// The picture already open, at whatever size it is.
+  picture,
+
+  /// Sound alone.
+  sound,
+}
+
+/// The resolution playing, and the others to switch to: "1080p" while
+/// there is a picture, headphones while there is only sound.
+///
+/// Where the listen-only button was, and it does that job too: sound
+/// only is the last entry, and costs nothing. Which of the sizes on it
+/// the video has, in a format this device can play, is asked once as it
+/// starts playing on Wi-Fi (see [DownloadManager.prefetchResolutions]),
+/// and the rest are greyed out; on mobile data they all are. A size the
+/// file does not have is fetched in the background
+/// while this one plays on, and takes over where playback has got to
+/// once it lands; a line along the bottom of the badge says how far it
+/// has got.
+class _QualityMenu extends StatelessWidget {
+  const _QualityMenu({required this.services});
+
+  final AppServices services;
+
+  /// Long enough to read a line, and gone without being dismissed.
+  static const _snack = Duration(seconds: 3);
+
+  @override
+  Widget build(BuildContext context) {
+    // The pane rebuilds with the player; the progress of a switch is
+    // the queue's.
+    return ListenableBuilder(
+      listenable: services.queue,
+      builder: (context, _) => _build(context),
+    );
+  }
+
+  Widget _build(BuildContext context) {
+    final state = _QualityState.of(services);
+    if (state.item == null) return const SizedBox.shrink();
+    final video = state.video;
+    final band = state.band;
+    final lines = state.lines;
+    final target = state.target;
+    // Read as the menu opens, and fixed while it is: it names the picture
+    // the user is choosing to keep.
+    final here = state.here;
+
+    return PopupMenuButton<Object>(
+      tooltip: 'Quality',
+      onOpened: () => _check(context),
+      onSelected: (value) => _pick(context, value),
+      constraints: _MenuRow.menuWidth,
+      menuPadding: _MenuRow.menuPadding,
+      itemBuilder: (context) => [
+        for (final r in Resolution.values)
+          _QualityItem(services: services, value: r, label: r.label),
+        if (here != null)
+          _QualityItem(services: services, value: _Keep.picture, label: here),
+        _QualityItem(
+          services: services,
+          value: _Keep.sound,
+          label: 'Audio only',
+        ),
+      ],
+      // The same square as the speed beside it, wide enough for "1080p"
+      // so the badge keeps its place whatever it says.
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 56, minHeight: 48),
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              border: Border.all(color: Colors.white, width: 1.5),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                SizedBox(
+                  height: 16,
+                  child: Center(
+                    widthFactor: 1,
+                    child: !video
+                        ? const Icon(LucideIcons.headphones,
+                            size: 14, color: Colors.white)
+                        : band != null || lines != null
+                            ? Text(
+                                band?.label ?? '${lines}p',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1.2,
+                                ),
+                              )
+                            : const Icon(LucideIcons.video,
+                                size: 14, color: Colors.white),
+                  ),
+                ),
+                if (target != null)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: -1,
+                    child: LinearProgressIndicator(
+                      value: state.progress,
+                      minHeight: 2,
+                      color: _played,
+                      backgroundColor: Colors.white24,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static void _say(ScaffoldMessengerState messenger, String message) =>
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message), duration: _snack));
+
+  /// Asks YouTube what the video has, when the check made as it started
+  /// playing did not get an answer.
+  void _check(BuildContext context) {
+    final item = services.player.current;
+    final queue = services.queue;
+    if (item == null || item.resolutions != null) return;
+    // Nothing on it could be fetched on mobile data, so nothing is asked.
+    if (!services.network.isUnmetered) return;
+    final messenger = ScaffoldMessenger.of(context);
+    unawaited(queue.checkResolutions(item.id).catchError((Object e) {
+      _say(messenger, "Couldn't check the sizes. ${briefError(e)}");
+      return const <Resolution, String>{};
+    }));
+  }
+
+  void _pick(BuildContext context, Object value) {
+    final state = _QualityState.of(services);
+    final item = state.item;
+    if (item == null) return;
+    final player = services.player;
+    final queue = services.queue;
+    // Picking what is already there calls off a switch on its way: the
+    // user has changed their mind.
+    switch (value) {
+      case _Keep.sound:
+        unawaited(queue.cancelSwitch(item.id));
+        unawaited(player.setVideoVisible(false));
+      case _Keep.picture:
+        unawaited(queue.cancelSwitch(item.id));
+        unawaited(player.setVideoVisible(true));
+      case final Resolution r when state.has(r):
+        unawaited(queue.cancelSwitch(item.id));
+        unawaited(player.setVideoVisible(true));
+      case final Resolution r:
+        if (queue.switchingTo(item.id) == r) return;
+        unawaited(_switch(context, item, r));
+    }
+  }
+
+  Future<void> _switch(
+    BuildContext context,
+    QueueItem item,
+    Resolution resolution,
+  ) async {
+    // Taken now: the pane can be rebuilt away, by a turn to fullscreen,
+    // long before the download has an answer.
+    final messenger = ScaffoldMessenger.of(context);
+    final label = resolution.label;
+    _say(messenger, 'Getting $label. It takes over once it has downloaded.');
+    try {
+      await services.queue.switchResolution(item.id, resolution);
+    } on YtdlpCancelled {
+      // A later pick, or the item going away; nothing to tell.
+    } on YtdlpException catch (e) {
+      // YouTube said it had this size when it was checked, so this is
+      // rare; the queue forgets the answer, and asks again next time.
+      _say(
+          messenger,
+          e.message.toLowerCase().contains('requested format is not available')
+              ? 'YouTube no longer has $label for this video.'
+              : "Couldn't get $label. ${briefError(e)}");
+    }
+  }
+}
+
+/// What [_QualityMenu] shows, read afresh on every change.
+class _QualityState {
+  _QualityState._({
+    required this.item,
+    required this.video,
+    required this.lines,
+    required this.target,
+    required this.progress,
+    required this.offered,
+    required this.onWifi,
+  });
+
+  factory _QualityState.of(AppServices services) {
+    final item = services.player.current;
+    final queue = services.queue;
+    return _QualityState._(
+      item: item,
+      video: services.player.videoVisible,
+      lines: services.player.resolution,
+      target: item == null ? null : queue.switchingTo(item.id),
+      progress: item == null ? null : queue.switchProgress(item.id),
+      offered: item?.resolutions?.keys.toSet(),
+      onWifi: services.network.isUnmetered,
+    );
+  }
+
+  final QueueItem? item;
+  final bool video;
+
+  /// The short side of the picture open now. See [PlayerService.resolution].
+  final int? lines;
+
+  /// The resolution being fetched to take over, and how far it has got.
+  final Resolution? target;
+  final double? progress;
+
+  /// What YouTube said the video has in a format this device plays,
+  /// once it has said.
+  final Set<Resolution>? offered;
+
+  /// Sizes are fetched on Wi-Fi only. See [DownloadManager.switchAllowed].
+  final bool onWifi;
+
+  bool get hasPicture => item != null && !item!.audioOnlyFile;
+
+  Resolution? get band {
+    final lines = this.lines;
+    if (lines == null) return null;
+    return Resolution.values.where((r) => r.contains(lines)).firstOrNull;
+  }
+
+  /// True when [r] is the picture open now, so picking it costs nothing.
+  bool has(Resolution r) => hasPicture && band == r;
+
+  /// The picture open now, when it is in none of the bands. It still
+  /// needs an entry, or sound only would be a door with no way back but
+  /// a download.
+  String? get here => hasPicture && band == null
+      ? (lines == null ? 'Video' : '${lines}p')
+      : null;
+
+  bool checks(Object value) => switch (value) {
+        _Keep.sound => !video,
+        _Keep.picture => video && band == null,
+        final Resolution r => video && band == r,
+        _ => false,
+      };
+
+  /// Whether [value] can be picked: anything already here, and on
+  /// Wi-Fi a size the video has in a format this device plays, once its
+  /// file is on disk.
+  bool enables(Object value) => switch (value) {
+        final Resolution r => has(r) ||
+            target == r ||
+            (onWifi &&
+                (item?.isPlayable ?? false) &&
+                (offered?.contains(r) ?? false)),
+        _ => true,
+      };
+}
+
+/// One line of [_QualityMenu], kept up to date while the menu is open.
+///
+/// A popup's entries are built once, as it opens, and the answer from
+/// YouTube and a switch both move on under them: built the plain way,
+/// the menu went on saying 720p over a 1080p that had landed minutes
+/// before, and a size could not be greyed out once its answer came in.
+/// So this is laid out as a menu item is, and decides afresh on every
+/// change whether it can be picked.
+class _QualityItem extends PopupMenuEntry<Object> {
+  const _QualityItem({
+    required this.services,
+    required this.value,
+    required this.label,
+  });
+
+  final AppServices services;
+  final Object value;
+  final String label;
+
+  @override
+  double get height => _MenuRow.height;
+
+  @override
+  bool represents(Object? value) => false;
+
+  @override
+  State<_QualityItem> createState() => _QualityItemState();
+}
+
+class _QualityItemState extends State<_QualityItem> {
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final services = widget.services;
+    final value = widget.value;
+    return ListenableBuilder(
+      listenable: Listenable.merge(
+          [services.player, services.queue, services.network]),
+      builder: (context, _) {
+        final state = _QualityState.of(services);
+        final enabled = state.enables(value);
+        final muted = scheme.onSurfaceVariant;
+        Widget? trailing;
+        if (value case final Resolution r) {
+          if (state.target == r) {
+            final progress = state.progress;
+            trailing = Text(
+              progress == null ? '…' : '${(progress * 100).round()}%',
+              style: TextStyle(color: muted, fontSize: 11),
+            );
+          } else if (enabled && !state.has(r)) {
+            trailing = Icon(LucideIcons.download, size: 14, color: muted);
+          }
+        }
+        return _MenuRow(
+          label: widget.label,
+          checked: state.checks(value),
+          enabled: enabled,
+          trailing: trailing,
+          onTap: () => Navigator.pop<Object>(context, value),
+        );
+      },
+    );
+  }
+}
+
+/// A line of the player's menus: a tick for what is in force, the
+/// label, and room after it for a note. Narrow and short, so a menu of
+/// them sits over a corner of the picture rather than across it.
+class _MenuRow extends StatelessWidget {
+  const _MenuRow({
+    required this.label,
+    this.checked = false,
+    this.enabled = true,
+    this.trailing,
+    this.onTap,
+  });
+
+  static const height = 40.0;
+
+  /// Room for the longest label, "Audio only". Set, rather than rounded
+  /// up to the next 56 the way a menu is by default.
+  static const menuWidth = BoxConstraints.tightFor(width: 120);
+  static const menuPadding = EdgeInsets.symmetric(vertical: 4);
+
+  final String label;
+  final bool checked;
+  final bool enabled;
+  final Widget? trailing;
+
+  /// Null when the menu item around it takes the tap.
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final trailing = this.trailing;
+    final row = Container(
+      constraints: const BoxConstraints(minHeight: height),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      alignment: AlignmentDirectional.centerStart,
+      child: DefaultTextStyle(
+        style: theme.textTheme.labelLarge!.copyWith(
+          color: enabled
+              ? scheme.onSurface
+              : scheme.onSurface.withValues(alpha: 0.38),
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 16,
+              child: checked ? const Icon(Icons.done, size: 16) : null,
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: Text(label)),
+            if (trailing != null) ...[const SizedBox(width: 6), trailing],
+          ],
+        ),
+      ),
+    );
+    if (onTap == null) return row;
+    return InkWell(onTap: enabled ? onTap : null, child: row);
+  }
+}
+
 /// The speed, as the rate itself: "1x", "1.5x".
 ///
 /// Not behind a gear, as YouTube keeps it. The app bar right above
@@ -860,23 +1251,24 @@ class _SpeedMenu extends StatelessWidget {
     final rate = player.rate;
     return PopupMenuButton<double>(
       tooltip: 'Playback speed',
-      initialValue: rate,
       onSelected: player.setRate,
+      // The quality menu's rows, so the two menus side by side match.
+      constraints: _MenuRow.menuWidth,
+      menuPadding: _MenuRow.menuPadding,
       itemBuilder: (context) => [
-        const PopupMenuItem(
-          enabled: false,
-          height: 32,
-          child: Text('Playback speed'),
-        ),
         for (final value in _rates)
-          CheckedPopupMenuItem(
+          PopupMenuItem(
             value: value,
-            checked: value == rate,
-            child: Text(value == 1.0 ? 'Normal' : _rateLabel(value)),
+            height: _MenuRow.height,
+            padding: EdgeInsets.zero,
+            child: _MenuRow(
+              label: value == 1.0 ? 'Normal' : _rateLabel(value),
+              checked: value == rate,
+            ),
           ),
       ],
-      // The same 48 square as the icon button beside it, so the two
-      // share a centre line.
+      // The same 48 square as the quality beside it, so the two share a
+      // centre line.
       child: ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
         child: Center(

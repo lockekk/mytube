@@ -49,6 +49,9 @@ class _FakeBackend implements YtdlpBackend {
   Future<PlaylistInfo> expand(String url) async => throw UnimplementedError();
 
   @override
+  Future<Map<Resolution, String>> resolutions(String url) async => {};
+
+  @override
   Future<StreamSource> resolveStream(String url, PlaybackMode mode) async {
     previewCalls++;
     return StreamSource(
@@ -64,6 +67,7 @@ class _FakeBackend implements YtdlpBackend {
     required PlaybackMode mode,
     required DownloadQuality quality,
     bool preferH264 = false,
+    String? format,
     void Function(YtdlpProgress)? onProgress,
   }) {
     downloadCalls++;

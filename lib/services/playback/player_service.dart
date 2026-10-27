@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
@@ -460,6 +461,23 @@ class PlayerService extends ChangeNotifier {
     return width / height;
   }
 
+  /// The size of the picture decoded from what is open now, by its short
+  /// side: 1080 for 1920x1080, and for a Short at 1080x1920. Null until
+  /// a frame of it has been decoded.
+  ///
+  /// Unlike [videoAspect], nothing is held over from what was open
+  /// before. That answer is right for the shape of two copies of one
+  /// video, and wrong for the size of the one now open.
+  int? get resolution {
+    final width = _pictureWidth;
+    final height = _pictureHeight;
+    if (width == null || height == null) return null;
+    return min(width, height);
+  }
+
+  int? _pictureWidth;
+  int? _pictureHeight;
+
   /// True when a video surface should be on screen: the file carries a
   /// video stream and the user has not chosen to listen only.
   bool get videoVisible =>
@@ -530,12 +548,18 @@ class PlayerService extends ChangeNotifier {
     // the last shape until a real one replaces it means a swap between
     // two copies of the same video does not move the pane at all.
     _subs.add(player.stream.width.listen((value) {
-      if (value == null || value <= 0 || value == _videoWidth) return;
+      if (value == null || value <= 0) return;
+      final fresh = _pictureWidth == null;
+      _pictureWidth = value;
+      if (value == _videoWidth && !fresh) return;
       _videoWidth = value;
       notifyListeners();
     }));
     _subs.add(player.stream.height.listen((value) {
-      if (value == null || value <= 0 || value == _videoHeight) return;
+      if (value == null || value <= 0) return;
+      final fresh = _pictureHeight == null;
+      _pictureHeight = value;
+      if (value == _videoHeight && !fresh) return;
       _videoHeight = value;
       notifyListeners();
     }));
@@ -704,6 +728,8 @@ class PlayerService extends ChangeNotifier {
     // A seek into the last item is not one this item will ever reach.
     _seekTarget = null;
     _duration = Duration.zero;
+    _pictureWidth = null;
+    _pictureHeight = null;
     onCurrentChanged?.call(item.id);
     notifyListeners();
 
@@ -918,11 +944,18 @@ class PlayerService extends ChangeNotifier {
   ///
   /// Playing carries across, and so does the position — which is the
   /// whole point. A paused preview stays paused.
-  Future<void> adoptDownloadedFile(QueueItem item) async {
+  ///
+  /// [replacing] moves from a file too: the one a switch of resolution
+  /// has just put in place of the file open now.
+  Future<void> adoptDownloadedFile(
+    QueueItem item, {
+    bool replacing = false,
+  }) async {
     // Deliberately not "only while streaming": a stream that opened and
     // came to nothing leaves the item loaded and silent, and that is
     // exactly the case that most needs the file.
-    if (_current?.id != item.id || _source == _Source.file) return;
+    if (_current?.id != item.id) return;
+    if (_source == _Source.file && !replacing) return;
     final path = item.filePath;
     if (path == null || !await File(path).exists()) return;
 
@@ -942,6 +975,8 @@ class PlayerService extends ChangeNotifier {
     // tracks, so what the stream was told means nothing to it.
     _videoTrackOn = null;
     if (_foreground) _pictureParked = false;
+    _pictureWidth = null;
+    _pictureHeight = null;
     _swapFrom = at;
     _swapClock = Stopwatch()..start();
     final clock = _swapClock!;
@@ -1327,6 +1362,8 @@ class PlayerService extends ChangeNotifier {
     // outliving the player they describe.
     _videoWidth = null;
     _videoHeight = null;
+    _pictureWidth = null;
+    _pictureHeight = null;
     _position = Duration.zero;
     _seekTarget = null;
     _duration = Duration.zero;

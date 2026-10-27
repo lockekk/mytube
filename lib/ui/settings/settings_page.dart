@@ -11,6 +11,7 @@ import '../../services/core/network_policy.dart';
 import '../../services/core/settings_service.dart';
 import '../../services/playback/paired_devices.dart';
 import '../../services/storage/storage_service.dart';
+import '../../services/ytdlp/ytdlp_errors.dart';
 import '../../services/ytdlp/ytdlp_status.dart';
 import '../player/sleep_timer_sheet.dart';
 import '../theme/app_theme.dart';
@@ -69,7 +70,7 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       _toast(await action());
     } catch (e) {
-      _toast('$e');
+      _toast(briefError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
       await _refresh();

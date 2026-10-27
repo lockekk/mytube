@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
 
 import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
@@ -10,8 +11,10 @@ import '../core/settings_service.dart';
 import '../playback/loudness.dart';
 import '../ytdlp/desktop_tools.dart';
 import '../storage/storage_service.dart';
+import '../ytdlp/resolution_probe.dart';
 import '../ytdlp/youtube_url.dart';
 import '../ytdlp/ytdlp_backend.dart';
+import '../ytdlp/ytdlp_errors.dart';
 import 'queue_order.dart';
 import 'retry_policy.dart';
 
@@ -231,6 +234,77 @@ class DownloadManager extends ChangeNotifier {
   /// starting the next download — see [_runOne].
   Future<void> Function(QueueItem item)? onReady;
 
+  /// Called when a copy fetched by [switchResolution] has become an
+  /// item's file, so the player can move onto it. The old file is
+  /// deleted once this returns.
+  Future<void> Function(QueueItem item)? onFileReplaced;
+
+  /// Whether a picture size may be checked for or fetched right now. Set
+  /// by the owner from the connection: a size is hundreds of megabytes,
+  /// and not something to spend a data plan on.
+  ///
+  /// Null means no, as with [previewAllowed].
+  bool Function()? switchAllowed;
+
+  /// Copies being fetched at another resolution, by item id.
+  final _switches = <String, _Switch>{};
+
+  /// The resolution [id] is being fetched at, while it is.
+  Resolution? switchingTo(String id) => _switches[id]?.to;
+
+  /// How far that has got, 0..1, or null before yt-dlp knows the size.
+  double? switchProgress(String id) => _switches[id]?.progress;
+
+  /// Resolution checks in flight, by item id, so callers share one.
+  final _asking = <String, Future<Map<Resolution, String>>>{};
+
+  /// Asks YouTube which resolutions [id]'s video has, reading its page
+  /// and no media, and saves the answer on the item. See
+  /// [ResolutionProbe] and [QueueItem.resolutions].
+  ///
+  /// Throws [YtdlpException] when the page cannot be read, or when
+  /// [switchAllowed] says no; the next ask tries again.
+  Future<Map<Resolution, String>> checkResolutions(String id) {
+    final item = byId(id);
+    if (item == null) return Future.value(const {});
+    final known = item.resolutions;
+    if (known != null) return Future.value(known);
+    if (!(switchAllowed?.call() ?? false)) {
+      return Future.error(const YtdlpException('Sizes are on Wi-Fi only.'));
+    }
+    return _asking[id] ??= () async {
+      try {
+        final found = await _backend.resolutions(item.url);
+        item.resolutions = found;
+        _scheduleSave();
+        DebugLogger.log(
+            _tag,
+            'offered ${found.entries.map((e) => '${e.key.label} (${e.value})').join(', ')}: '
+            '${item.title}');
+        return found;
+      } finally {
+        _asking.remove(id);
+        _notify();
+      }
+    }();
+  }
+
+  /// [checkResolutions] in the background, for an item that has just
+  /// started playing, so the quality menu is ready before it is opened.
+  /// A failure is only logged: opening the menu asks again.
+  ///
+  /// Only once its file is here. Nothing can be switched before then,
+  /// and on Android the download of a picture brings the answer with it.
+  void prefetchResolutions(String id) {
+    final item = byId(id);
+    if (item == null || !item.isPlayable || item.resolutions != null) return;
+    // Not on mobile data, where nothing it finds could be fetched.
+    if (!(switchAllowed?.call() ?? false)) return;
+    unawaited(checkResolutions(id).then<void>((_) {}, onError: (Object e) {
+      DebugLogger.log(_tag, 'could not check resolutions: $e');
+    }));
+  }
+
   /// True once [dispose] has run.
   ///
   /// A download, a retry timer and a preview probe all outlive the call
@@ -353,7 +427,7 @@ class DownloadManager extends ChangeNotifier {
         return AddResult.expanded(info);
       } on YtdlpException catch (e) {
         DebugLogger.log(_tag, 'expand failed for $extracted: ${e.message}');
-        return AddResult.failed(e.message);
+        return AddResult.failed(briefError(e));
       }
     }
 
@@ -457,6 +531,7 @@ class DownloadManager extends ChangeNotifier {
     _cancelRetry(id);
     _epochs.remove(id);
     if (_currentItemId == id) await _cancelCurrent();
+    await cancelSwitch(id);
     await StorageService.instance.deleteFile(item.filePath);
     await StorageService.instance.deleteFile(item.audioPath);
     _items.removeWhere((i) => i.id == id);
@@ -542,6 +617,130 @@ class DownloadManager extends ChangeNotifier {
     if (refetch) unawaited(_pump());
   }
 
+  /// Fetches [id] again at [resolution], beside the file it has, and
+  /// makes that copy its file once it lands.
+  ///
+  /// The old file stays, and goes on playing, until then: the player is
+  /// moved onto the new one where it has got to — see [onFileReplaced]
+  /// — and only after that is the old one deleted.
+  ///
+  /// Runs beside the queue rather than in it. On Android yt-dlp runs one
+  /// thing at a time all the same, so a download already going there
+  /// finishes first.
+  ///
+  /// Asks for the one format [checkResolutions] found, so nothing this
+  /// device cannot play is downloaded.
+  ///
+  /// Throws [YtdlpException] when the video has no such format or the
+  /// fetch fails, and [YtdlpCancelled] when a later pick, a restart, a
+  /// removal or a move onto mobile data took over.
+  Future<void> switchResolution(String id, Resolution resolution) async {
+    final item = byId(id);
+    if (item == null || !item.isPlayable) return;
+    final formatId = item.resolutions?[resolution];
+    if (formatId == null) {
+      throw YtdlpException('No ${resolution.label} this device can play.');
+    }
+    if (!(switchAllowed?.call() ?? false)) {
+      throw const YtdlpException('Sizes are on Wi-Fi only.');
+    }
+    // Registered before anything is awaited, so a second pick in quick
+    // succession finds this one to call off.
+    final job = _Switch(resolution);
+    final previous = _switches[id];
+    _switches[id] = job;
+    _notify();
+    await previous?.cancel();
+    final root = (await StorageService.instance.root()).path;
+    if (!identical(_switches[id], job)) throw const YtdlpCancelled();
+
+    DebugLogger.log(_tag, 'fetching ${resolution.label}: ${item.title}');
+    final download = job.download = _backend.start(
+      url: item.url,
+      // yt-dlp names a file after the video alone, so a copy written
+      // beside the one it replaces would be taken for it, and not fetched.
+      directory: p.join(root, resolution.name),
+      mode: PlaybackMode.video,
+      quality: DownloadQuality.best,
+      preferH264: preferH264,
+      format: '$formatId+ba',
+      onProgress: (progress) {
+        if (!identical(_switches[id], job)) return;
+        job.progress = progress.fraction ?? job.progress;
+        _notify();
+      },
+    );
+
+    try {
+      final result = await download.done;
+      // Called off in the instant before it landed.
+      if (!identical(_switches[id], job)) {
+        for (final path in [result.filePath, ?result.audioPath]) {
+          if (path != item.filePath && path != item.audioPath) {
+            await StorageService.instance.deleteFile(path);
+          }
+        }
+        throw const YtdlpCancelled();
+      }
+      final oldFile = item.filePath;
+      final oldAudio = item.audioPath;
+      item
+        ..filePath = result.filePath
+        ..audioPath = result.audioPath
+        ..fileSizeBytes = result.fileSizeBytes
+        ..audioOnlyFile = false
+        ..mode = PlaybackMode.video
+        ..modePinned = true;
+      _switches.remove(id);
+      DebugLogger.log(_tag, 'now ${resolution.label}: ${item.title}');
+      _notify();
+      await save();
+      try {
+        await onFileReplaced?.call(item).timeout(_swapGrace);
+      } catch (_) {
+        // The player logs its own failures. Deleting the old file under
+        // it is still safe: it reads on from the handle it holds.
+      }
+      if (oldFile != item.filePath) {
+        await StorageService.instance.deleteFile(oldFile);
+      }
+      if (oldAudio != item.audioPath) {
+        await StorageService.instance.deleteFile(oldAudio);
+      }
+    } on YtdlpException catch (e) {
+      DebugLogger.log(_tag, 'no ${resolution.label}: ${e.message}');
+      // YouTube has dropped the format since it was checked: ask again
+      // next time rather than offer it for ever.
+      if (e.message.toLowerCase().contains('requested format is not available')) {
+        item.resolutions = null;
+        _scheduleSave();
+      }
+      rethrow;
+    } finally {
+      if (identical(_switches[id], job)) {
+        _switches.remove(id);
+        _notify();
+      }
+    }
+  }
+
+  /// Stops fetching [id] at another resolution, if it was.
+  Future<void> cancelSwitch(String id) async {
+    final job = _switches.remove(id);
+    if (job == null) return;
+    _notify();
+    await job.cancel();
+  }
+
+  /// Stops every fetch at another resolution, as the connection moves
+  /// onto mobile data.
+  Future<void> cancelSwitches() async {
+    for (final id in _switches.keys.toList()) {
+      DebugLogger.log(_tag, 'stopping a size download: on mobile data');
+      await cancelSwitch(id);
+    }
+  }
+
   /// Puts a failed item back in the queue at the user's request.
   ///
   /// Resets the automatic counter, so a tap buys another full round of
@@ -592,6 +791,7 @@ class DownloadManager extends ChangeNotifier {
     _epochs[id] = _epochOf(id) + 1;
     _previewWork.remove(id);
     if (_currentItemId == id) await _cancelCurrent();
+    await cancelSwitch(id);
 
     // Wiped in one go, with no await in the middle. The download just
     // cancelled resumes its own tail the moment this yields, and that
@@ -639,6 +839,9 @@ class DownloadManager extends ChangeNotifier {
   /// queue, so a clear before it would leave that one entry behind.
   Future<void> clearAll() async {
     await _cancelCurrent();
+    for (final id in List.of(_switches.keys)) {
+      await cancelSwitch(id);
+    }
     for (final timer in _retryTimers.values) {
       timer.cancel();
     }
@@ -1005,6 +1208,9 @@ class DownloadManager extends ChangeNotifier {
         // yt-dlp's own answer for which video this file is, which is the
         // only authority when the queued link named a collection.
         ..webpageUrl = result.webpageUrl ?? item.webpageUrl
+        // Found on the way by a backend that checks what it may fetch,
+        // so the quality menu needs no check of its own.
+        ..resolutions = result.resolutions ?? item.resolutions
         ..audioOnlyFile = item.mode == PlaybackMode.audio
         ..progress = 1
         ..retries = 0
@@ -1206,4 +1412,18 @@ class DownloadManager extends ChangeNotifier {
     _retryTimers.clear();
     super.dispose();
   }
+}
+
+/// One run of [DownloadManager.switchResolution].
+class _Switch {
+  _Switch(this.to);
+
+  final Resolution to;
+
+  /// Null until the run has started.
+  YtdlpDownload? download;
+
+  double? progress;
+
+  Future<void> cancel() async => download?.cancel();
 }

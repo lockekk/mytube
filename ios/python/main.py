@@ -270,7 +270,7 @@ def run_printing(job, argv):
         return text
 
 
-def download(job, url, directory, audio_only, sort):
+def download(job, url, directory, audio_only, sort, fmt=None):
     """Fetches [url] into [directory], as YtdlpPlugin.runDownload does.
 
     The difference is ffmpeg, which iOS has no way to run. yt-dlp merges
@@ -285,7 +285,8 @@ def download(job, url, directory, audio_only, sort):
     argv = _base_args() + [
         '--no-playlist', '--no-mtime',
         '-o', f'{stem}.%(ext)s',
-        '-f', 'bestaudio/best' if audio_only else 'bestvideo+bestaudio/best',
+        # fmt is a size the player asked for by name; None for the queue.
+        '-f', 'bestaudio/best' if audio_only else (fmt or 'bestvideo+bestaudio/best'),
         # Same fallbacks as YtdlpPlugin.kt for a missing sort.
         '-S', sort or ('lang,ext:m4a:mp4,acodec:m4a' if audio_only else 'lang,ext:mp4:m4a,acodec:m4a'),
         url,
@@ -412,7 +413,8 @@ def handle(job, req):
         return {'message': update(job)}
     if op == 'download':
         return download(job, req['url'], req['directory'],
-                        bool(req.get('audioOnly')), req.get('sort'))
+                        bool(req.get('audioOnly')), req.get('sort'),
+                        req.get('format'))
     if op == 'streamUrl':
         argv = ['--no-playlist', '--no-warnings', '-f', req['format']]
         for template in req['prints']:

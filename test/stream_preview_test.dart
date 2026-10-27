@@ -36,6 +36,9 @@ class _FakeBackend implements YtdlpBackend {
   Future<PlaylistInfo> expand(String url) async => throw UnimplementedError();
 
   @override
+  Future<Map<Resolution, String>> resolutions(String url) async => {};
+
+  @override
   Future<StreamSource> resolveStream(String url, PlaybackMode mode) async {
     previewCalls++;
     // A real probe is a network round trip; the gap is what makes the
@@ -55,6 +58,7 @@ class _FakeBackend implements YtdlpBackend {
     required PlaybackMode mode,
     required DownloadQuality quality,
     bool preferH264 = false,
+    String? format,
     void Function(YtdlpProgress)? onProgress,
   }) =>
       YtdlpDownload(done: _stuck.future, cancel: () async {});

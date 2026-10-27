@@ -1,6 +1,9 @@
 package com.mytube.app
 
 import android.content.Context
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -86,6 +89,19 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
      * when the user is quick, and neither is long-running.
      */
     private val probeExecutor = Executors.newFixedThreadPool(2)
+
+    /** The hardware video decoders, read once: they do not change. */
+    private val hardwareDecoders: List<MediaCodecInfo> by lazy {
+        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { info ->
+            !info.isEncoder && if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                info.isHardwareAccelerated
+            } else {
+                // Before Android 10 a decoder cannot say; the software
+                // ones are the platform's own, and named for it.
+                !info.name.startsWith("OMX.google.") && !info.name.startsWith("c2.android.")
+            }
+        }
+    }
 
     private var events: EventChannel.EventSink? = null
 
@@ -200,7 +216,9 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
                 // Dart owns the format sort so both platforms fetch the
                 // same thing; fall back to the old spec if it is absent.
                 val sort = map["sort"] as? String
-                submit { runDownload(id, url, directory, audioOnly, sort, result) }
+                // A size the player asked for by name; null for the queue.
+                val format = map["format"] as? String
+                submit { runDownload(id, url, directory, audioOnly, sort, format, result) }
             }
 
             "streamUrl" -> {
@@ -216,6 +234,27 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
                     return
                 }
                 submitProbe { runStreamUrl(url, format, prints, result) }
+            }
+
+            // Which of the formats a video is offered in this phone can
+            // decode in hardware: one answer per format, in order.
+            "decodable" -> {
+                val formats = (map["formats"] as? List<*>)?.filterIsInstance<Map<*, *>>()
+                if (formats == null) {
+                    result.error("bad_args", "formats is required", null)
+                    return
+                }
+                submitProbe {
+                    val answers = formats.map { f ->
+                        val mime = f["mime"] as? String
+                        val width = (f["width"] as? Number)?.toInt()
+                        val height = (f["height"] as? Number)?.toInt()
+                        val fps = (f["fps"] as? Number)?.toDouble() ?: 30.0
+                        mime != null && width != null && height != null &&
+                            decodes(mime, width, height, fps)
+                    }
+                    main.post { result.success(answers) }
+                }
             }
 
             "expand" -> {
@@ -279,6 +318,24 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
      * output, for the same reason it owns them for a playlist: the two
      * platforms must not drift on what a preview is.
      */
+    /**
+     * Whether a hardware decoder plays [mime] at this size and rate,
+     * either way up. mpv decodes anything else on the CPU, which is no
+     * way to watch 4K.
+     */
+    private fun decodes(mime: String, width: Int, height: Int, fps: Double): Boolean =
+        hardwareDecoders.any { info ->
+            val type = info.supportedTypes.firstOrNull { it.equals(mime, ignoreCase = true) }
+                ?: return@any false
+            val video = try {
+                info.getCapabilitiesForType(type).videoCapabilities
+            } catch (e: IllegalArgumentException) {
+                null
+            } ?: return@any false
+            video.areSizeAndRateSupported(width, height, fps) ||
+                video.areSizeAndRateSupported(height, width, fps)
+        }
+
     private fun runStreamUrl(
         url: String,
         format: String,
@@ -357,6 +414,7 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
         directory: String,
         audioOnly: Boolean,
         sort: String?,
+        format: String?,
         result: MethodChannel.Result,
     ) {
         if (!ensureInitialized()) {
@@ -365,7 +423,7 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
         }
         try {
             File(directory).mkdirs()
-            val request = buildRequest(url, directory, audioOnly, sort)
+            val request = buildRequest(url, directory, audioOnly, sort, format)
 
             val response = YoutubeDL.getInstance().execute(request, id) { progress, etaSeconds, line ->
                 emit(
@@ -428,6 +486,7 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
         directory: String,
         audioOnly: Boolean,
         sort: String?,
+        format: String?,
     ): YoutubeDLRequest {
         val request = YoutubeDLRequest(url)
         request.addOption("--no-playlist")
@@ -455,7 +514,7 @@ class YtdlpPlugin(private val context: Context, messenger: BinaryMessenger) {
             // soundtrack the video was published with.
             request.addOption("-S", sort ?: "lang,ext:m4a:mp4,acodec:m4a")
         } else {
-            request.addOption("-f", "bestvideo+bestaudio/best")
+            request.addOption("-f", format ?: "bestvideo+bestaudio/best")
             request.addOption("-S", sort ?: "lang,ext:mp4:m4a,acodec:m4a")
             request.addOption("--merge-output-format", "mp4")
         }

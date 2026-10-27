@@ -124,6 +124,9 @@ class AppServices {
         // inserted after this item, and downloads run from it outwards.
         queue.nowPlayingId = id;
         unawaited(settings.setLastPlayedId(id));
+        // What the quality menu will offer, asked once per video while
+        // it starts; the answer is saved on the item.
+        if (id != null) queue.prefetchResolutions(id);
       });
 
     // Setting a sleep timer is someone saying they are going to sleep,
@@ -148,9 +151,14 @@ class AppServices {
       // are on, which is knowledge neither the queue nor the settings
       // has on its own.
       ..previewAllowed = services.canStreamNow
+      // The quality menu's sizes are hundreds of megabytes: Wi-Fi only.
+      ..switchAllowed = (() => services.network.isUnmetered)
       // A download landing for the item being streamed is the moment to
       // swap to the real file.
-      ..onReady = player.adoptDownloadedFile;
+      ..onReady = player.adoptDownloadedFile
+      // And a copy at another resolution landing, for the item playing.
+      ..onFileReplaced =
+          ((item) => player.adoptDownloadedFile(item, replacing: true));
 
     // Arms the queue with the tier for the connection it is starting on,
     // before [queue.load] can fetch anything. Every later change —
@@ -158,6 +166,7 @@ class AppServices {
     // Settings — comes through the same call.
     services._applyDownloadChoice();
     services.network.addListener(services._applyDownloadChoice);
+    services.network.addListener(services._stopSwitchesOffWifi);
 
     // Plays a newly added item once there is something to play it from,
     // by either route. See [_autoPlay].
@@ -238,6 +247,12 @@ class AppServices {
   /// [DownloadManager.applyDownloadChoice].
   void _applyDownloadChoice() =>
       unawaited(queue.applyDownloadChoice(downloadChoice));
+
+  /// A size the quality menu is fetching stops when Wi-Fi is lost,
+  /// rather than finishing on mobile data.
+  void _stopSwitchesOffWifi() {
+    if (!network.isUnmetered) unawaited(queue.cancelSwitches());
+  }
 
   /// Whether an item may be streamed before its download finishes.
   ///
@@ -455,6 +470,7 @@ class AppServices {
   Future<void> dispose() async {
     queue.removeListener(_maybeStartPending);
     network.removeListener(_applyDownloadChoice);
+    network.removeListener(_stopSwitchesOffWifi);
     network.dispose();
     ytdlp.dispose();
     await _shareIntake?.dispose();

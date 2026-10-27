@@ -8,6 +8,7 @@ import '../../models/queue_item.dart';
 import '../../services/queue/retry_policy.dart';
 import '../../services/share/youtube_app.dart';
 import '../../services/storage/storage_service.dart';
+import '../../services/ytdlp/ytdlp_errors.dart';
 import '../theme/app_theme.dart';
 
 /// One row of the queue.
@@ -309,7 +310,8 @@ class _Subtitle extends StatelessWidget {
         // retry clears, and pointing every one of them at yt-dlp sends
         // people updating for no reason.
         return Text(
-          _firstLine(item.error ?? 'Download failed'),
+          // The whole of it is under Details.
+          briefError(item.error ?? 'Download failed'),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           style: style?.copyWith(color: scheme.error),
@@ -381,14 +383,6 @@ class _Subtitle extends StatelessWidget {
     final mm = m.toString().padLeft(h > 0 ? 2 : 1, '0');
     final ss = s.toString().padLeft(2, '0');
     return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
-  }
-
-  static String _firstLine(String text) {
-    final line = text
-        .split('\n')
-        .map((l) => l.trim())
-        .firstWhere((l) => l.isNotEmpty, orElse: () => text.trim());
-    return line.length > 140 ? '${line.substring(0, 140)}…' : line;
   }
 }
 

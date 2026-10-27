@@ -71,6 +71,30 @@ enum DownloadQuality {
   }
 }
 
+/// A picture size the player can switch a downloaded video to.
+///
+/// Asked for strictly, unlike [DownloadQuality]: by the id of the one
+/// format [ResolutionProbe] found the video has at that size and the
+/// device can play, never quietly something less.
+///
+/// Each is a band of sizes measured on the short side, the way YouTube
+/// names them: a film cut at 3840x1600 is still 4K, and a Short at
+/// 1080x1920 is 1080p.
+enum Resolution {
+  uhd(label: '4K', above: 1440),
+  qhd(label: '2K', above: 1080, upTo: 1440),
+  fhd(label: '1080p', above: 720, upTo: 1080);
+
+  const Resolution({required this.label, required this.above, this.upTo});
+
+  final String label;
+  final int above;
+  final int? upTo;
+
+  /// Whether a picture whose short side is [lines] falls in this band.
+  bool contains(int lines) => lines > above && (upTo == null || lines <= upTo!);
+}
+
 /// A playable URL for a video whose file is not on disk yet.
 ///
 /// yt-dlp can resolve one of these in a second or so without fetching
@@ -162,6 +186,11 @@ class YtdlpResult {
   /// it — this says which one.
   final String? webpageUrl;
 
+  /// What [YtdlpBackend.resolutions] would have said, when the download
+  /// found it out on the way: Android checks what the phone can play
+  /// before it fetches a picture.
+  final Map<Resolution, String>? resolutions;
+
   const YtdlpResult({
     required this.filePath,
     this.audioPath,
@@ -170,6 +199,7 @@ class YtdlpResult {
     this.durationSeconds,
     this.fileSizeBytes,
     this.webpageUrl,
+    this.resolutions,
   });
 }
 
@@ -273,12 +303,16 @@ abstract class YtdlpBackend {
 
   /// Fetches [url] into [directory] using [mode] to pick the streams.
   /// See [DownloadQuality.sortSpec] for [preferH264].
+  ///
+  /// [format] replaces the video selector, with no fallback: see
+  /// [Resolution]. The sort still orders what it lets through.
   YtdlpDownload start({
     required String url,
     required String directory,
     required PlaybackMode mode,
     required DownloadQuality quality,
     bool preferH264 = false,
+    String? format,
     void Function(YtdlpProgress)? onProgress,
   });
 
@@ -297,6 +331,13 @@ abstract class YtdlpBackend {
   /// callers should treat as "wait for the download", not as an error
   /// worth showing.
   Future<StreamSource> resolveStream(String url, PlaybackMode mode);
+
+  /// The [Resolution]s [url] is offered at in a format this device can
+  /// play, each with the id of the best such format, read from its page
+  /// without fetching any media. See [ResolutionProbe].
+  ///
+  /// Throws [YtdlpException] when the page cannot be read.
+  Future<Map<Resolution, String>> resolutions(String url);
 
   /// Lists the videos behind a playlist or channel URL, without
   /// downloading any of them.

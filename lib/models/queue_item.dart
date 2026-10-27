@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import '../services/ytdlp/youtube_url.dart';
+import '../services/ytdlp/ytdlp_backend.dart' show Resolution;
 
 /// How an item is fetched and presented.
 ///
@@ -108,6 +109,14 @@ class QueueItem {
   /// See [Loudness].
   double? loudnessGainDb;
 
+  /// The [Resolution]s the video is offered at in a format this device
+  /// can play, each with that format's yt-dlp id, or null until checked.
+  ///
+  /// Checked once, in the background as the item starts playing, and
+  /// persisted like [loudnessGainDb]: it describes the video, so the
+  /// quality menu is ready on every later visit without asking again.
+  Map<Resolution, String>? resolutions;
+
   /// 0..1 while downloading; not meaningful in other states.
   double progress;
 
@@ -160,6 +169,7 @@ class QueueItem {
     this.fileSizeBytes,
     this.progress = 0,
     this.loudnessGainDb,
+    this.resolutions,
     this.error,
     this.upgradeSuggested = false,
     this.positionSeconds = 0,
@@ -267,6 +277,7 @@ class QueueItem {
         'durationSeconds': durationSeconds,
         'fileSizeBytes': fileSizeBytes,
         'loudnessGainDb': loudnessGainDb,
+        'resolutions': resolutions?.map((r, id) => MapEntry(r.name, id)),
         'error': error,
         'upgradeSuggested': upgradeSuggested,
         'addedAt': addedAt.toIso8601String(),
@@ -294,6 +305,13 @@ class QueueItem {
         durationSeconds: json['durationSeconds'] as int?,
         fileSizeBytes: json['fileSizeBytes'] as int?,
         loudnessGainDb: (json['loudnessGainDb'] as num?)?.toDouble(),
+        resolutions: switch (json['resolutions']) {
+          final Map<String, dynamic> ids => {
+              for (final r in Resolution.values)
+                if (ids[r.name] case final String id) r: id,
+            },
+          _ => null,
+        },
         error: json['error'] as String?,
         upgradeSuggested: json['upgradeSuggested'] as bool? ?? false,
         addedAt: DateTime.tryParse(json['addedAt'] as String? ?? '') ??

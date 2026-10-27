@@ -6,6 +6,7 @@ import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
 import 'merged_progress.dart';
 import 'playlist_probe.dart';
+import 'resolution_probe.dart';
 import 'stream_probe.dart';
 import 'ytdlp_backend.dart';
 
@@ -91,6 +92,65 @@ class YtdlpAndroidBackend implements YtdlpBackend {
   }
 
   @override
+  Future<Map<Resolution, String>> resolutions(String url) async =>
+      ResolutionProbe.best(await _playable(url));
+
+  /// The picture formats [url] is offered in that this phone decodes in
+  /// hardware, worst first.
+  ///
+  /// Anything else falls to the CPU, which plays 4K as a slideshow and
+  /// spends the battery and the data on it all the same. HDR is left out
+  /// too: the same size always comes in SDR as well.
+  Future<List<OfferedFormat>> _playable(String url) async {
+    try {
+      // The preview's own call, which runs whatever it is handed, on the
+      // executor that does not queue behind a download.
+      final out = await _method.invokeMethod<String>('streamUrl', {
+        'url': url,
+        'format': ResolutionProbe.format,
+        'prints': ResolutionProbe.prints,
+      });
+      final formats = ResolutionProbe.parse(out ?? '');
+      if (formats == null) {
+        throw const YtdlpException('Could not read the qualities on offer.');
+      }
+      final asked = [
+        for (final f in formats)
+          if (f.mime != null && !f.hdr) f,
+      ];
+      final decodes = await _method.invokeListMethod<bool>('decodable', {
+            'formats': [
+              for (final f in asked)
+                {
+                  'mime': f.mime,
+                  'width': f.width,
+                  'height': f.height,
+                  'fps': f.fps ?? 30,
+                },
+            ],
+          }) ??
+          const <bool>[];
+      final playable = [
+        for (var i = 0; i < asked.length && i < decodes.length; i++)
+          if (decodes[i]) asked[i],
+      ];
+      final refused = asked.where((f) => !playable.contains(f));
+      if (refused.isNotEmpty) {
+        DebugLogger.log(
+            _tag,
+            'no decoder for '
+            '${refused.map((f) => '${f.vcodec} ${f.width}x${f.height}@${f.fps}').join(', ')}');
+      }
+      return playable;
+    } on PlatformException catch (e) {
+      throw YtdlpException(
+        e.message ?? 'Could not read the qualities on offer.',
+        upgradeSuggested: e.code == 'upgrade_suggested',
+      );
+    }
+  }
+
+  @override
   Future<PlaylistInfo> expand(String url) async {
     const limit = YtdlpBackend.maxPlaylistEntries;
     try {
@@ -127,6 +187,7 @@ class YtdlpAndroidBackend implements YtdlpBackend {
     required PlaybackMode mode,
     required DownloadQuality quality,
     bool preferH264 = false,
+    String? format,
     void Function(YtdlpProgress)? onProgress,
   }) {
     final requestId = 'dl-${_nextId++}';
@@ -150,8 +211,31 @@ class YtdlpAndroidBackend implements YtdlpBackend {
       ));
     });
 
+    var cancelled = false;
+
     Future<void> run() async {
       try {
+        // A picture comes only in a format this phone plays, found the
+        // way the quality menu finds its sizes. A size picked there
+        // names its format already, and sound has no picture to play.
+        var choice = format;
+        Map<Resolution, String>? found;
+        if (choice == null && mode == PlaybackMode.video) {
+          try {
+            final playable = await _playable(url);
+            choice = ResolutionProbe.selector(playable);
+            found = ResolutionProbe.best(playable);
+          } on YtdlpException catch (e) {
+            // The download is the better judge of a page it cannot read.
+            DebugLogger.log(_tag, 'fetching without the check: ${e.message}');
+          }
+          // Called off while the check ran, before there was a process
+          // for the cancel to stop.
+          if (cancelled) {
+            completer.completeError(const YtdlpCancelled());
+            return;
+          }
+        }
         final raw = await _method.invokeMethod<Map<Object?, Object?>>(
           'download',
           {
@@ -162,6 +246,7 @@ class YtdlpAndroidBackend implements YtdlpBackend {
             // Built here rather than in Kotlin so both platforms sort
             // formats by the same spec and cannot drift apart.
             'sort': quality.sortSpec(mode, preferH264: preferH264),
+            'format': ?choice,
           },
         );
         if (raw == null) {
@@ -175,6 +260,7 @@ class YtdlpAndroidBackend implements YtdlpBackend {
           durationSeconds: (map['durationSeconds'] as num?)?.toInt(),
           fileSizeBytes: (map['fileSizeBytes'] as num?)?.toInt(),
           webpageUrl: map['webpageUrl'] as String?,
+          resolutions: found,
         ));
       } on PlatformException catch (e) {
         if (e.code == 'cancelled') {
@@ -197,6 +283,7 @@ class YtdlpAndroidBackend implements YtdlpBackend {
     return YtdlpDownload(
       done: completer.future,
       cancel: () async {
+        cancelled = true;
         try {
           await _method.invokeMethod('cancel', {'id': requestId});
         } on PlatformException catch (e) {
