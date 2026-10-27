@@ -93,11 +93,11 @@ class SplitView extends StatefulWidget {
     if (!space.width.isFinite || !space.height.isFinite) return null;
 
     if (axis == Axis.vertical) {
-      final total = space.height - _dividerExtent;
+      final total = space.height - _between;
       if (total <= 0) return null;
       return (space.width / aspect) / total;
     }
-    final total = space.width - _dividerExtent;
+    final total = space.width - _between;
     if (total <= 0) return null;
     return (space.height * aspect) / total;
   }
@@ -107,6 +107,19 @@ class SplitView extends StatefulWidget {
 
   /// Finger-sized grab strip over the divider — Apple's 44pt minimum.
   static const _grabExtent = 44.0;
+
+  /// Clear space between [first] and the divider: as far as the grab
+  /// strip reaches past the divider on that side.
+  ///
+  /// The strip claims every touch it covers, and the edge of the player
+  /// it covered is where the scrubber runs, so a drag along the bottom
+  /// of the video moved the divider instead of the playback position.
+  /// Kept clear, it is also the bit of air under the picture that stops
+  /// the handle crowding it.
+  static const _gap = (_grabExtent - _dividerExtent) / 2;
+
+  /// Everything between the two panes.
+  static const _between = _gap + _dividerExtent;
 
   /// How long the panes take to settle when the split changes from
   /// outside — a new video reporting a shape of its own, or a rotation.
@@ -157,7 +170,7 @@ class _SplitViewState extends State<SplitView> {
         }
 
         final clamped = ratio.clamp(SplitView.minFirst, 1 - SplitView.minSecond);
-        final firstExtent = (total - SplitView._dividerExtent) * clamped;
+        final firstExtent = (total - SplitView._between) * clamped;
 
         // Slop first: the grab strip is a finger wide and lies over the
         // top of the queue, so a scroll that starts near the divider used
@@ -174,7 +187,7 @@ class _SplitViewState extends State<SplitView> {
             // divider does not lurch when it finally takes hold.
             delta = _slack.sign * (_slack.abs() - _slop);
           }
-          final next = (clamped + delta / (total - SplitView._dividerExtent))
+          final next = (clamped + delta / (total - SplitView._between))
               .clamp(SplitView.minFirst, 1 - SplitView.minSecond);
           widget.onRatioChanged(next);
         }
@@ -197,6 +210,10 @@ class _SplitViewState extends State<SplitView> {
             width: vertical ? null : firstExtent,
             child: widget.first,
           ),
+          SizedBox(
+            height: vertical ? SplitView._gap : null,
+            width: vertical ? null : SplitView._gap,
+          ),
           _Divider(
             axis: widget.axis,
             extent: SplitView._dividerExtent,
@@ -214,8 +231,12 @@ class _SplitViewState extends State<SplitView> {
         };
         if (!touch) return panes;
 
-        // Centre the grab strip on the divider.
-        final start = firstExtent + SplitView._dividerExtent / 2 - SplitView._grabExtent / 2;
+        // Centre the grab strip on the divider. With the gap before it,
+        // that starts it exactly where the first pane ends.
+        final start = firstExtent +
+            SplitView._gap +
+            SplitView._dividerExtent / 2 -
+            SplitView._grabExtent / 2;
         return Stack(
           children: [
             panes,

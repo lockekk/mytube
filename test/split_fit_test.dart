@@ -5,14 +5,14 @@ import 'package:mytube/ui/home/split_view.dart';
 void main() {
   group('fitRatio stacked', () {
     test('gives the video exactly the height it needs at full width', () {
-      // 16:9 across a 400-wide phone is 225 tall, in 780 of usable
-      // space once the divider's 20 is out of it.
+      // 16:9 across a 400-wide phone is 225 tall, in 768 of usable
+      // space once the divider's 20 and the gap's 12 are out of it.
       final ratio = SplitView.fitRatio(
         axis: Axis.vertical,
         space: const Size(400, 800),
         aspect: 16 / 9,
       );
-      expect(ratio, closeTo(225 / 780, 1e-9));
+      expect(ratio, closeTo(225 / 768, 1e-9));
     });
 
     test('a taller video asks for more of the screen', () {
@@ -29,19 +29,19 @@ void main() {
       expect(square, greaterThan(wide));
       // A portrait video asks for more than the clamp will give it,
       // which is the point of the clamp rather than a failure here.
-      expect(square, closeTo(400 / 780, 1e-9));
+      expect(square, closeTo(400 / 768, 1e-9));
     });
   });
 
   group('fitRatio side by side', () {
     test('gives the video the width it needs at full height', () {
-      // 16:9 at 600 tall is 1066.67 wide, in 1180 of usable width.
+      // 16:9 at 600 tall is 1066.67 wide, in 1168 of usable width.
       final ratio = SplitView.fitRatio(
         axis: Axis.horizontal,
         space: const Size(1200, 600),
         aspect: 16 / 9,
       );
-      expect(ratio, closeTo((600 * 16 / 9) / 1180, 1e-9));
+      expect(ratio, closeTo((600 * 16 / 9) / 1168, 1e-9));
     });
   });
 
@@ -81,8 +81,8 @@ void main() {
   });
 
   group('a split that changes on its own', () {
-    // 420 tall less the 20 the divider takes leaves 400 for the panes,
-    // so a ratio reads straight off as pixels.
+    // 432 tall less the 32 the gap and the divider take leaves 400 for
+    // the panes, so a ratio reads straight off as pixels.
     const paneSpace = 400.0;
 
     double playerHeight(WidgetTester tester) =>
@@ -91,7 +91,7 @@ void main() {
     Widget harness(double ratio) => MaterialApp(
           home: Center(
             child: SizedBox(
-              height: paneSpace + 20,
+              height: paneSpace + 32,
               width: 360,
               child: SplitView(
                 axis: Axis.vertical,
@@ -131,6 +131,38 @@ void main() {
 
       await tester.pumpAndSettle();
       expect(playerHeight(tester), closeTo(paneSpace * 0.6, 0.5));
+    });
+  });
+
+  group('the grab strip', () {
+    testWidgets('leaves the edge of the first pane to the first pane',
+        (tester) async {
+      // The player's scrubber runs along its bottom edge. The strip
+      // that makes the divider easy to catch on a touch screen used to
+      // reach over it, so a drag along the scrubber moved the divider.
+      var taps = 0;
+      await tester.pumpWidget(MaterialApp(
+        home: Center(
+          child: SizedBox(
+            height: 432,
+            width: 360,
+            child: SplitView(
+              axis: Axis.vertical,
+              ratio: 0.5,
+              onRatioChanged: (_) {},
+              first: GestureDetector(
+                key: const Key('player'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => taps++,
+              ),
+              second: const SizedBox.expand(),
+            ),
+          ),
+        ),
+      ));
+      final player = tester.getRect(find.byKey(const Key('player')));
+      await tester.tapAt(player.bottomCenter - const Offset(0, 2));
+      expect(taps, 1);
     });
   });
 
