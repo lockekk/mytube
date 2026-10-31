@@ -737,11 +737,10 @@ class PlayerService extends ChangeNotifier {
     // stream at zero, and the listener writes what it reports straight
     // into the item — so by the time open() returns, the resume point
     // this line is after can already have been overwritten with zero.
-    // A resume point within a couple of seconds of the end means the item
-    // was finished, not interrupted; starting there would replay nothing.
-    final start = item.positionSeconds;
+    // An item that had played through starts again from the beginning.
+    final start = item.resumeSeconds;
 
-    final resumeAt = resume && start > 2 ? Duration(seconds: start) : null;
+    final resumeAt = resume && start > 0 ? Duration(seconds: start) : null;
 
     _opening = true;
     _openingInto = autoPlay;

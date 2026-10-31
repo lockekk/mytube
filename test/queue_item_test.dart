@@ -131,5 +131,44 @@ void main() {
               .youtubeResumeUrl,
           isNull);
     });
+
+    test('starts a video that had played through from the beginning', () {
+      expect(
+          (at('https://www.youtube.com/watch?v=jNQXAC9IVRw', seconds: 18)
+                ..durationSeconds = 19)
+              .youtubeResumeUrl,
+          'https://www.youtube.com/watch?v=jNQXAC9IVRw');
+    });
+  });
+
+  group('resumeSeconds', () {
+    QueueItem at(int seconds, {int? length = 3491}) => QueueItem(
+          id: 'a',
+          url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+          title: 'A long episode',
+          addedAt: DateTime(2026),
+          positionSeconds: seconds,
+          durationSeconds: length,
+        );
+
+    test('a part-played item carries on where it was', () {
+      expect(at(846).resumeSeconds, 846);
+      expect(at(3485).resumeSeconds, 3485, reason: 'six seconds still to go');
+    });
+
+    test('a finished item starts again', () {
+      expect(at(3490).resumeSeconds, 0);
+      expect(at(3486).resumeSeconds, 0);
+      expect(at(3491).resumeSeconds, 0);
+    });
+
+    test('the first couple of seconds are not worth resuming', () {
+      expect(at(2).resumeSeconds, 0);
+      expect(at(3).resumeSeconds, 3);
+    });
+
+    test('without a known length, any point is a resume point', () {
+      expect(at(3490, length: null).resumeSeconds, 3490);
+    });
   });
 }

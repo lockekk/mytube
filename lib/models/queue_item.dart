@@ -130,7 +130,28 @@ class QueueItem {
   final DateTime addedAt;
 
   /// Resume point in seconds, so a part-watched item reopens where it was.
+  /// What the player starts from is [resumeSeconds].
   int positionSeconds;
+
+  /// How close to the end a resume point has to be for the item to count
+  /// as finished. Wide enough for yt-dlp's whole-second duration against
+  /// the file's own.
+  static const _finishedWithin = 5;
+
+  /// Where to start this again: [positionSeconds], or the beginning when
+  /// that is the first couple of seconds or the last few.
+  ///
+  /// The end is not a resume point. Opened there, the item ends a moment
+  /// later, so tapping one that had played through looked like doing
+  /// nothing. Finishing resets the position, but one stopped during the
+  /// closing seconds, or saved after the reset, still sat at the end.
+  int get resumeSeconds {
+    final at = positionSeconds;
+    if (at <= 2) return 0;
+    final length = durationSeconds;
+    if (length != null && length - at <= _finishedWithin) return 0;
+    return at;
+  }
 
   /// yt-dlp's `%(webpage_url)s` for the video that was actually fetched,
   /// once one has been. See [shareUrl].
@@ -254,7 +275,8 @@ class QueueItem {
     final id = YoutubeUrl.videoIdOf(shareUrl);
     if (id == null) return null;
     final watch = YoutubeUrl.watchUrl(id);
-    return positionSeconds > 0 ? '$watch&t=${positionSeconds}s' : watch;
+    final at = resumeSeconds;
+    return at > 0 ? '$watch&t=${at}s' : watch;
   }
 
   Map<String, dynamic> toJson() => {
