@@ -44,11 +44,13 @@ class DownloadService : Service() {
         private const val EXTRA_PROGRESS = "progress"
 
         /**
-         * Android 15 gives a `dataSync` service six hours a day. Past that
-         * the wake lock is a battery drain with nothing to show for it,
-         * so it lapses then too.
+         * How long the wake lock lasts unless renewed. Every update from
+         * Dart renews it, and Dart sends one at least once a minute while
+         * the download is moving (DownloadKeepAlive.heartbeat). A download
+         * that hangs, or a Dart that stops answering, lets the phone sleep
+         * again within five minutes, whether or not stop() ever comes.
          */
-        private const val WAKE_LOCK_MS = 6 * 60 * 60 * 1000L
+        private const val WAKE_LOCK_MS = 5 * 60 * 1000L
 
         /**
          * Whether the service is in the foreground. Read before starting
@@ -69,6 +71,13 @@ class DownloadService : Service() {
         private var wanted = false
 
         /**
+         * The running service's wake lock. Not reference counted, so each
+         * acquire() pushes the timeout back rather than stacking another
+         * hold that release() would leave behind.
+         */
+        private var wakeLock: PowerManager.WakeLock? = null
+
+        /**
          * Shows [title] and [text], with [progress] 0..1 or null for a
          * moving bar. False when Android refused to start the service.
          */
@@ -77,6 +86,7 @@ class DownloadService : Service() {
             if (running) {
                 val manager = context.getSystemService(NotificationManager::class.java)
                 manager?.notify(NOTIFICATION_ID, build(context, title, text, progress))
+                wakeLock?.acquire(WAKE_LOCK_MS)
                 return true
             }
             val intent = Intent(context, DownloadService::class.java)
@@ -143,8 +153,6 @@ class DownloadService : Service() {
         }
     }
 
-    private var wakeLock: PowerManager.WakeLock? = null
-
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -168,7 +176,10 @@ class DownloadService : Service() {
         if (wakeLock == null) {
             wakeLock = getSystemService(PowerManager::class.java)
                 ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mytube:downloads")
-                ?.also { it.acquire(WAKE_LOCK_MS) }
+                ?.also {
+                    it.setReferenceCounted(false)
+                    it.acquire(WAKE_LOCK_MS)
+                }
         }
         // Not sticky: a restarted service with no Dart behind it would
         // hold the phone awake for a queue nobody is running.

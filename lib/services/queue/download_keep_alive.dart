@@ -101,7 +101,15 @@ class DownloadNotice {
 /// DownloadService.kt), on iOS 26 and later a continued processing task
 /// (ios/Runner/DownloadTaskPlugin.swift).
 class DownloadKeepAlive {
-  DownloadKeepAlive(this._queue);
+  DownloadKeepAlive(
+    this._queue, {
+    @visibleForTesting
+    Future<bool?> Function(String method, [Object? arguments])? call,
+    @visibleForTesting DateTime Function()? clock,
+    @visibleForTesting Duration minInterval = const Duration(seconds: 1),
+  })  : _call = call ?? _channel.invokeMethod<bool>,
+        _clock = clock ?? DateTime.now,
+        _minInterval = minInterval;
 
   static const _tag = 'DownloadKeepAlive';
   static const _channel = MethodChannel('com.mytube.app/downloads');
@@ -109,10 +117,32 @@ class DownloadKeepAlive {
   /// Phones only: a desktop app keeps running off screen.
   static bool get supported => Platform.isAndroid || Platform.isIOS;
 
-  /// How often the notification may change while a download runs.
-  static const _minInterval = Duration(seconds: 1);
+
+  /// How long the queue may go without a sign of life before the phone is
+  /// let go.
+  ///
+  /// A download that is moving reports several times a second, and even
+  /// on a slow line yt-dlp works out a link in well under a minute. Three
+  /// minutes of nothing is a connection that has hung, and holding the
+  /// phone awake for it costs battery and fetches nothing. Should it come
+  /// back to life, the service is asked for again.
+  static const stallLimit = Duration(minutes: 3);
+
+  /// While the queue is working, the system hears from it at least this
+  /// often, even with nothing new to show. On Android that renews the
+  /// wake lock, which otherwise lapses by itself after five minutes
+  /// (DownloadService.WAKE_LOCK_MS): a second limit, for a Dart side that
+  /// stops answering altogether.
+  static const heartbeat = Duration(minutes: 1);
+
+  static const _checkEvery = Duration(seconds: 30);
 
   final DownloadManager _queue;
+  final Future<bool?> Function(String method, [Object? arguments]) _call;
+  final DateTime Function() _clock;
+
+  /// How often the notification may change while a download runs.
+  final Duration _minInterval;
 
   DownloadNotice? _shown;
 
@@ -120,6 +150,14 @@ class DownloadKeepAlive {
   bool _toldRefused = false;
   DateTime _sentAt = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _pending;
+
+  /// The last time the queue changed at all: a progress tick, a state
+  /// moving on. Every change counts, since a hung download makes none.
+  DateTime _activeAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// The service was let go because the queue went quiet.
+  bool _stalled = false;
+  Timer? _watch;
 
   void start() {
     _queue.addListener(_onQueue);
@@ -129,25 +167,43 @@ class DownloadKeepAlive {
   void dispose() {
     _queue.removeListener(_onQueue);
     _pending?.cancel();
+    _watch?.cancel();
   }
 
   DownloadNotice? _notice() =>
       DownloadNotice.of(_queue.items, _queue.downloadingId, L10n.current);
 
   void _onQueue() {
+    final now = _clock();
+    _activeAt = now;
     final notice = _notice();
-    if (notice == _shown) return;
-    // Starting and stopping go at once. Starting has to happen while the
-    // app is still on screen, which is when the link arrives; Android
-    // refuses it from the background.
-    if (notice == null || _shown == null) {
-      _pending?.cancel();
-      _pending = null;
-      unawaited(_send(notice));
+
+    if (notice == null) {
+      _watch?.cancel();
+      _watch = null;
+      _stalled = false;
+      if (_shown != null) _sendNow(null);
+      return;
+    }
+    _watch ??= Timer.periodic(_checkEvery, (_) => checkForStall());
+
+    // Starting goes at once: it has to happen while the app is still on
+    // screen, which is when the link arrives, and Android refuses it from
+    // the background.
+    if (_stalled || _shown == null) {
+      if (_stalled) DebugLogger.log(_tag, 'the queue is moving again');
+      _stalled = false;
+      _sendNow(notice);
+      return;
+    }
+    if (notice == _shown) {
+      // Nothing new to show, but the download is alive: tell the service
+      // so once in a while, which keeps its wake lock from lapsing.
+      if (now.difference(_sentAt) >= heartbeat) _sendNow(notice);
       return;
     }
     if (_pending != null) return;
-    final wait = _minInterval - DateTime.now().difference(_sentAt);
+    final wait = _minInterval - now.difference(_sentAt);
     _pending = Timer(wait.isNegative ? Duration.zero : wait, () {
       _pending = null;
       final latest = _notice();
@@ -155,16 +211,37 @@ class DownloadKeepAlive {
     });
   }
 
+  /// Lets the phone go when the queue has said nothing for [stallLimit].
+  /// Run every thirty seconds while the queue is busy.
+  @visibleForTesting
+  void checkForStall() {
+    if (_shown == null || _stalled) return;
+    final quiet = _clock().difference(_activeAt);
+    if (quiet < stallLimit) return;
+    DebugLogger.log(
+        _tag, 'nothing from the queue for ${quiet.inSeconds}s; letting go');
+    _stalled = true;
+    _watch?.cancel();
+    _watch = null;
+    _sendNow(null);
+  }
+
+  void _sendNow(DownloadNotice? notice) {
+    _pending?.cancel();
+    _pending = null;
+    unawaited(_send(notice));
+  }
+
   Future<void> _send(DownloadNotice? notice) async {
     _shown = notice;
-    _sentAt = DateTime.now();
+    _sentAt = _clock();
     try {
       if (notice == null) {
         _toldRefused = false;
-        await _channel.invokeMethod<void>('stop');
+        await _call('stop');
         return;
       }
-      final started = await _channel.invokeMethod<bool>('show', {
+      final started = await _call('show', {
         'id': notice.id,
         'title': notice.title,
         'text': notice.text,
