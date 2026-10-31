@@ -13,16 +13,23 @@ import 'download_manager.dart';
 @immutable
 class DownloadNotice {
   const DownloadNotice({
+    required this.id,
     required this.title,
     required this.text,
     this.progress,
+    this.queued = 0,
   });
 
+  /// The item it is about. iOS counts items done by it changing.
+  final String id;
   final String title;
   final String text;
 
   /// 0..1, or null for a bar that only says "working".
   final double? progress;
+
+  /// How many more are waiting behind it.
+  final int queued;
 
   /// What to show for [items], or null when there is nothing to fetch.
   ///
@@ -61,42 +68,46 @@ class DownloadNotice {
     };
     final others = busy.length - 1;
     return DownloadNotice(
+      id: current.id,
       title: current.hasTitle ? current.title : 'MyTube',
       text: others > 0 ? '$status · ${l10n.downloadsMoreQueued(others)}' : status,
       // Whole percents: the notification cannot show finer, and an
       // update that changes nothing visible is still an update.
       progress: downloading && current.progress > 0 ? percent / 100 : null,
+      queued: others,
     );
   }
 
   @override
   bool operator ==(Object other) =>
       other is DownloadNotice &&
+      other.id == id &&
       other.title == title &&
       other.text == text &&
-      other.progress == progress;
+      other.progress == progress &&
+      other.queued == queued;
 
   @override
-  int get hashCode => Object.hash(title, text, progress);
+  int get hashCode => Object.hash(id, title, text, progress, queued);
 }
 
-/// Keeps a download going with the screen off, on Android.
+/// Keeps a download going with the screen off.
 ///
 /// The media service keeps the app alive only while something plays, and
 /// lets the CPU sleep on a pause. A link shared in and left to download
 /// with nothing playing stopped as soon as the screen went dark. While
-/// the queue is busy this keeps DownloadService running, which holds the
-/// app in the foreground and the CPU awake, and shows what is being
-/// fetched (android/.../DownloadService.kt).
+/// the queue is busy this keeps the app running and shows what is being
+/// fetched: on Android a foreground service (android/.../
+/// DownloadService.kt), on iOS 26 and later a continued processing task
+/// (ios/Runner/DownloadTaskPlugin.swift).
 class DownloadKeepAlive {
   DownloadKeepAlive(this._queue);
 
   static const _tag = 'DownloadKeepAlive';
   static const _channel = MethodChannel('com.mytube.app/downloads');
 
-  /// Only Android freezes an app off screen that is still working. iOS
-  /// suspends it whatever it is doing, and desktops do neither.
-  static bool get supported => Platform.isAndroid;
+  /// Phones only: a desktop app keeps running off screen.
+  static bool get supported => Platform.isAndroid || Platform.isIOS;
 
   /// How often the notification may change while a download runs.
   static const _minInterval = Duration(seconds: 1);
@@ -104,6 +115,9 @@ class DownloadKeepAlive {
   final DownloadManager _queue;
 
   DownloadNotice? _shown;
+
+  /// Whether this run has already logged the system saying no.
+  bool _toldRefused = false;
   DateTime _sentAt = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _pending;
 
@@ -146,16 +160,20 @@ class DownloadKeepAlive {
     _sentAt = DateTime.now();
     try {
       if (notice == null) {
+        _toldRefused = false;
         await _channel.invokeMethod<void>('stop');
         return;
       }
       final started = await _channel.invokeMethod<bool>('show', {
+        'id': notice.id,
         'title': notice.title,
         'text': notice.text,
         'progress': notice.progress,
+        'queued': notice.queued,
       });
-      if (started == false) {
-        DebugLogger.log(_tag, 'Android would not start the download service');
+      if (started == false && !_toldRefused) {
+        _toldRefused = true;
+        DebugLogger.log(_tag, 'the system would not keep the download going');
       }
     } catch (e) {
       // The download goes on regardless; it only loses its cover once

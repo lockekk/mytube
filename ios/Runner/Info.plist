@@ -49,6 +49,12 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>processing</string>
+	</array>
+	<!-- A download carrying on off screen; see DownloadTaskPlugin. -->
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.lockekk.mytube.download.*</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
