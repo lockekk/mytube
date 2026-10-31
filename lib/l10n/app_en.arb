@@ -398,7 +398,7 @@
     }
   },
   "noneBlocked": "None blocked",
-  "blockedDevices": "Not allowed to start playback: {names}",
+  "blockedDevices": "Disable auto playback: {names}",
   "@blockedDevices": {
     "placeholders": {
       "names": {

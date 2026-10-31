@@ -141,7 +141,7 @@
   "deleteEverythingBody": "所有下载的文件都会被删除，队列也会清空。此操作无法撤销。",
   "freedBytes": "已释放 {size}。",
   "noneBlocked": "没有屏蔽的设备",
-  "blockedDevices": "不允许开始播放：{names}",
+  "blockedDevices": "禁止自动播放：{names}",
   "bluetoothDevices": "蓝牙设备",
   "bluetoothExplainer": "勾选的设备连接时不会开始播放，但仍可以控制正在播放的内容。",
   "bluetoothListUnreadable": "MyTube 无法读取已配对设备列表，只能列出连接过的设备。在 MyTube 运行时连接一次该设备，它就会出现在这里。",
