@@ -96,7 +96,7 @@ class AppServices {
             ? YtdlpPythonBackend()
             : YtdlpProcessBackend();
 
-    final queue = DownloadManager(backend)..preferH264 = settings.preferH264;
+    final queue = DownloadManager(backend);
     final player = PlayerService(queue)
       ..keepScreenOnForVideo = settings.keepScreenOnForVideo
       ..autoPlayNext = settings.autoPlayNext;
@@ -144,7 +144,6 @@ class AppServices {
     settings.addListener(() {
       player.keepScreenOnForVideo = settings.keepScreenOnForVideo;
       player.autoPlayNext = settings.autoPlayNext;
-      queue.preferH264 = settings.preferH264;
       services._applyDownloadChoice();
     });
 

@@ -38,7 +38,7 @@ into the app, and it differs from Android in a few ways:
   picks up again when you come back.
 - **A video is two files**, picture and sound, played together. There is
   no ffmpeg on iOS to merge them. Inside the app you will not notice.
-- **H.264 is preferred** by default, up to 1080p, because iPhones decode
-  it in hardware. Settings → Downloader turns that off.
+- **H.264 is preferred**, up to 1080p, as on every platform: iPhones
+  decode it in hardware.
 - Links from sites that need ffmpeg (live streams, a few non-YouTube
   sites) fail, and volume matching works for YouTube links only.

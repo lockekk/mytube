@@ -287,11 +287,6 @@ class _SettingsPageState extends State<SettingsPage> {
             if (NetworkStatus.hasCellular)
               ..._downloadTier(DownloadNetwork.cellular, settings),
             _SettingSwitch(
-              value: settings.preferH264,
-              onChanged: settings.setPreferH264,
-              title: l10n.preferH264,
-            ),
-            _SettingSwitch(
               value: settings.autoUpdateYtdlp,
               onChanged: settings.setAutoUpdateYtdlp,
               title: l10n.keepYtdlpUpdated,
@@ -333,11 +328,6 @@ class _SettingsPageState extends State<SettingsPage> {
               value: settings.resumeLastPlayed,
               onChanged: settings.setResumeLastPlayed,
               title: l10n.rememberPosition,
-            ),
-            _SettingSwitch(
-              value: settings.normalizeLoudness,
-              onChanged: settings.setNormalizeLoudness,
-              title: l10n.matchYoutubeVolume,
             ),
 
             ListTile(

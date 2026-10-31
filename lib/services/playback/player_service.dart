@@ -839,9 +839,9 @@ class PlayerService extends ChangeNotifier {
   Future<void> _applyLoudness(QueueItem item) async {
     final native = player.platform;
     if (native is! NativePlayer) return;
-    final gain = SettingsService.instance.normalizeLoudness
-        ? item.loudnessGainDb ?? 0
-        : 0;
+    // Always matched to YouTube: it normalizes for every one of its own
+    // clients, so an app that did not would be the one playing loud.
+    final gain = item.loudnessGainDb ?? 0;
     try {
       await native.setProperty('replaygain', 'track');
       await native.setProperty(

@@ -223,9 +223,12 @@ class DownloadManager extends ChangeNotifier {
   /// The tier in force. Never null, so [_runOne] always has an answer.
   DownloadChoice get downloadChoice => _choice ?? DownloadChoice.best;
 
-  /// Whether to fetch H.264 ahead of a better picture in another codec.
-  /// See [SettingsService.preferH264]. Read as each download starts.
-  bool preferH264 = false;
+  /// H.264 ahead of a better picture in another codec, always. Phones
+  /// decode it in hardware and, on most models, the newer codecs on the
+  /// CPU: heat and battery for a picture no better on a phone screen. The
+  /// cost is that YouTube's H.264 stops at 1080p; the quality menu still
+  /// fetches more for one video when asked.
+  static const _preferH264 = true;
 
   /// Called when an item's file lands, so the player can swap a stream
   /// it is part-way through for the real thing.
@@ -657,7 +660,7 @@ class DownloadManager extends ChangeNotifier {
       directory: p.join(root, resolution.name),
       mode: PlaybackMode.video,
       quality: DownloadQuality.best,
-      preferH264: preferH264,
+      preferH264: _preferH264,
       format: '$formatId+ba',
       onProgress: (progress) {
         if (!identical(_switches[id], job)) return;
@@ -1169,7 +1172,7 @@ class DownloadManager extends ChangeNotifier {
       // the setting — or walking off Wi-Fi — affects everything still
       // waiting.
       quality: downloadChoice.effectiveQuality,
-      preferH264: preferH264,
+      preferH264: _preferH264,
       onProgress: (progress) {
         // A progress tick for a download that has since been cancelled
         // must not resurrect its row.
@@ -1307,10 +1310,6 @@ class DownloadManager extends ChangeNotifier {
 
     final item = byId(id);
     if (item == null || item.loudnessGainDb != null) return Future.value();
-    // Checked here rather than at playback so that turning the setting
-    // on does not then need a network round trip before the next item
-    // can start. The cost of resolving one is a single request.
-    if (!SettingsService.instance.normalizeLoudness) return Future.value();
 
     late final Future<void> work;
     work = _resolveLoudness(item).whenComplete(() {
