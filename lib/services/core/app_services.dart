@@ -9,6 +9,7 @@ import '../../models/queue_item.dart';
 import '../playback/mytube_audio_handler.dart';
 import '../playback/player_service.dart';
 import '../playback/sleep_timer.dart';
+import '../queue/download_keep_alive.dart';
 import '../queue/download_manager.dart';
 import '../share/share_intake.dart';
 import '../ytdlp/ytdlp_android_backend.dart';
@@ -48,6 +49,7 @@ class AppServices {
 
   MyTubeAudioHandler? _audioHandler;
   ShareIntake? _shareIntake;
+  DownloadKeepAlive? _keepAlive;
 
   /// Writes anything still owed whenever the app leaves the foreground.
   ///
@@ -178,6 +180,13 @@ class AppServices {
     unawaited(services.network.start());
 
     await services._startAudioService();
+
+    // Before the queue loads: a download it resumes is work like any
+    // other, and the app is on screen now, which is when Android allows
+    // the service to start.
+    if (DownloadKeepAlive.supported) {
+      services._keepAlive = DownloadKeepAlive(queue)..start();
+    }
 
     // Deliberately not awaited. Checking the newest release is a network
     // round trip, and installing one is a download — neither should hold
@@ -474,6 +483,7 @@ class AppServices {
     network.removeListener(_stopSwitchesOffWifi);
     network.dispose();
     ytdlp.dispose();
+    _keepAlive?.dispose();
     await _shareIntake?.dispose();
     await _audioHandler?.dispose();
     player.dispose();

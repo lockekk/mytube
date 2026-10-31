@@ -35,6 +35,7 @@ class MainActivity : AudioServiceActivity() {
     private var bluetooth: BluetoothPlugin? = null
     private var share: SharePlugin? = null
     private var youtube: YoutubeAppPlugin? = null
+    private var downloads: DownloadServicePlugin? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -112,6 +113,12 @@ class MainActivity : AudioServiceActivity() {
             YoutubeAppPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         } catch (e: Throwable) {
             Log.e(TAG, "failed to register the youtube bridge", e)
+            null
+        }
+        downloads = try {
+            DownloadServicePlugin(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        } catch (e: Throwable) {
+            Log.e(TAG, "failed to register the download service bridge", e)
             null
         }
     }
@@ -211,6 +218,8 @@ class MainActivity : AudioServiceActivity() {
         share = null
         youtube?.dispose()
         youtube = null
+        downloads?.dispose()
+        downloads = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 }
