@@ -78,6 +78,13 @@ class DownloadService : Service() {
         private var wakeLock: PowerManager.WakeLock? = null
 
         /**
+         * A start was refused and logged. Dart asks again with every
+         * change while the download runs, and each refusal is the same
+         * story; one line of it is enough until a start goes through.
+         */
+        private var refusalLogged = false
+
+        /**
          * Shows [title] and [text], with [progress] 0..1 or null for a
          * moving bar. False when Android refused to start the service.
          */
@@ -99,12 +106,16 @@ class DownloadService : Service() {
                 } else {
                     context.startService(intent)
                 }
+                refusalLogged = false
                 true
             } catch (e: Exception) {
                 // ForegroundServiceStartNotAllowedException, from an app
                 // that is no longer on screen. The download goes on for as
                 // long as Android leaves the process alone.
-                Log.w(TAG, "could not start the download service", e)
+                if (!refusalLogged) {
+                    refusalLogged = true
+                    Log.w(TAG, "could not start the download service: $e")
+                }
                 false
             }
         }
@@ -163,10 +174,19 @@ class DownloadService : Service() {
             intent?.getStringExtra(EXTRA_TEXT) ?: "",
             progress,
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            // Refused here rather than at startForegroundService(): on
+            // Android 15, once the day's dataSync time is spent. Uncaught,
+            // that is a crash; caught, it is a download without cover.
+            Log.w(TAG, "could not go into the foreground: $e")
+            stopSelf()
+            return START_NOT_STICKY
         }
         running = true
         if (!wanted) {
