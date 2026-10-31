@@ -397,7 +397,7 @@
       }
     }
   },
-  "noneBlocked": "None blocked",
+  "noneBlocked": "Auto playback allowed on every device",
   "blockedDevices": "Disable auto playback: {names}",
   "@blockedDevices": {
     "placeholders": {
@@ -498,6 +498,12 @@
   "errStorageFull": "Storage is full.",
   "errNoConnection": "No connection.",
   "errSomethingWrong": "Something went wrong.",
+  "errSizesWifiOnly": "Sizes are checked on Wi-Fi only.",
+  "errNotPlayableHere": "This device can't play it.",
+  "errEmptyPlaylist": "Nothing in that playlist.",
+  "errPlaylistUnreadable": "Couldn't read that playlist.",
+  "errNothingToStream": "Nothing to stream for that link.",
+  "errQualitiesUnreadable": "Couldn't read the qualities on offer.",
   "ytdlpNotFound": "yt-dlp was not found. Install it from Settings, or put it on PATH.",
   "ytdlpFailedToStart": "The bundled yt-dlp failed to start.",
   "downloadsMoreQueued": "{count} more queued",

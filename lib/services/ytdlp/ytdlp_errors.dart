@@ -55,4 +55,12 @@ final _known = <(List<String>, String Function(AppLocalizations))>[
     'connection reset',
     'unable to download webpage',
   ], (l) => l.errNoConnection),
+  // The app's own refusals. Thrown in English, which is what the log
+  // wants, and put in the reader's language here.
+  (['sizes are on wi-fi only'], (l) => l.errSizesWifiOnly),
+  (['this device can play'], (l) => l.errNotPlayableHere),
+  (['nothing in that playlist'], (l) => l.errEmptyPlaylist),
+  (['could not read that playlist'], (l) => l.errPlaylistUnreadable),
+  (['nothing to stream for that link'], (l) => l.errNothingToStream),
+  (['could not read the qualities'], (l) => l.errQualitiesUnreadable),
 ];

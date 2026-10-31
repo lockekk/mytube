@@ -1,8 +1,21 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mytube/l10n/l10n.dart';
 import 'package:mytube/services/ytdlp/ytdlp_backend.dart';
 import 'package:mytube/services/ytdlp/ytdlp_errors.dart';
 
 void main() {
+  test("puts the app's own refusals in the reader's language", () {
+    addTearDown(() => L10n.language = AppLanguage.system);
+    L10n.language = AppLanguage.chinese;
+    expect(briefError(const YtdlpException('Sizes are on Wi-Fi only.')),
+        '只在 Wi-Fi 下查询画质。');
+    expect(briefError(const YtdlpException('No 720p this device can play.')),
+        '这台设备无法播放这个画质。');
+    L10n.language = AppLanguage.english;
+    expect(briefError(const YtdlpException('Nothing in that playlist.')),
+        'Nothing in that playlist.');
+  });
+
   test("names YouTube's bot check rather than repeat its advice", () {
     // As it reached a snackbar on a Pixel, 2026-10-27.
     const raw = 'ERROR: [youtube] 4T9ClRYG7wQ: Sign in to confirm you’re not '
