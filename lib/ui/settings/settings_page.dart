@@ -72,18 +72,21 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  /// Says what is installed now rather than passing on the backend's own
-  /// line, which comes from yt-dlp's updater in English.
+  /// Says what is installed now when the update changed it, or that it is
+  /// up to date. Anything else passes on the backend's own line, in
+  /// English, since only it knows why nothing changed: no build for this
+  /// platform, or an update held back until the running download ends.
   Future<void> _updateYtdlp() {
     final l10n = context.l10n;
     return _runBusy(() async {
-      await _services.ytdlp.update();
+      final before = _services.ytdlp.value.installed;
+      final message = await _services.ytdlp.update();
       final status = _services.ytdlp.value;
       final installed = status.installed;
       if (!status.available) return status.problem ?? l10n.ytdlpUnavailable;
-      return installed == null
-          ? l10n.ytdlpUpToDate
-          : l10n.ytdlpInstalledVersion(installed);
+      if (installed == null) return message;
+      if (installed != before) return l10n.ytdlpInstalledVersion(installed);
+      return status.needsUpdate ? message : l10n.ytdlpUpToDate;
     });
   }
 
