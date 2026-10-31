@@ -35,7 +35,6 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   int? _mediaBytes;
-  int? _orphanBytes;
   bool _busy = false;
 
   @override
@@ -47,14 +46,9 @@ class _SettingsPageState extends State<SettingsPage> {
   AppServices get _services => ServicesScope.of(context);
 
   Future<void> _refresh() async {
-    final claimed = _services.queue.claimedPaths;
     final media = await StorageService.instance.mediaBytes();
-    final orphans = await StorageService.instance.orphanBytes(claimed);
     if (!mounted) return;
-    setState(() {
-      _mediaBytes = media;
-      _orphanBytes = orphans;
-    });
+    setState(() => _mediaBytes = media);
   }
 
   void _toast(String message) {
@@ -87,14 +81,6 @@ class _SettingsPageState extends State<SettingsPage> {
         return status.needsUpdate
             ? 'Update available: ${status.latest}.'
             : 'yt-dlp is up to date.';
-      });
-
-  Future<void> _clearOrphans() => _runBusy(() async {
-        final freed = await StorageService.instance
-            .deleteOrphans(_services.queue.claimedPaths);
-        return freed == 0
-            ? 'Nothing to reclaim.'
-            : 'Reclaimed ${StorageService.formatBytes(freed)}.';
       });
 
   Future<void> _clearAll() async {
@@ -382,6 +368,10 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
 
             const _SectionHeader('Storage'),
+            // One way to get the space back, and it takes everything. A
+            // separate sweep for leftovers and a recalculate button asked
+            // people to understand the difference; what they want is the
+            // number, and a way to make it zero.
             ListTile(
               leading: const Icon(LucideIcons.hardDrive, size: 18),
               title: const Text('Downloaded media'),
@@ -390,34 +380,10 @@ class _SettingsPageState extends State<SettingsPage> {
                     ? 'Measuring…'
                     : StorageService.formatBytes(_mediaBytes!),
               ),
-              trailing: IconButton(
-                tooltip: 'Recalculate',
-                onPressed: _refresh,
-                icon: const Icon(LucideIcons.refreshCw, size: 16),
-              ),
-            ),
-            ListTile(
-              leading: const Icon(LucideIcons.folderOpen, size: 18),
-              title: const Text('Clear leftovers'),
-              subtitle: Text(_orphanBytes == null
-                  ? '—'
-                  : StorageService.formatBytes(_orphanBytes!)),
-              trailing: TextButton(
-                onPressed: _busy ? null : _clearOrphans,
-                child: const Text('Clear'),
-              ),
-            ),
-            ListTile(
-              leading: Icon(
-                LucideIcons.trash2,
-                size: 18,
-                color: Theme.of(context).colorScheme.error,
-              ),
-              title: const Text('Delete downloads and queue'),
               trailing: TextButton(
                 onPressed: _busy ? null : _clearAll,
                 child: Text(
-                  'Delete',
+                  'Delete all',
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),

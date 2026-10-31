@@ -57,44 +57,8 @@ class StorageService {
     return _dirBytes(dir);
   }
 
-  /// Bytes held by files no queue entry points at — interrupted
-  /// downloads, and leftovers from entries removed while their file was
-  /// still being written.
-  Future<int> orphanBytes(Set<String> keepPaths) async {
-    final files = await orphans(keepPaths);
-    var total = 0;
-    for (final f in files) {
-      total += await _sizeOf(f);
-    }
-    return total;
-  }
-
-  /// Files under the media directory that [keepPaths] does not claim.
-  Future<List<File>> orphans(Set<String> keepPaths) async {
-    final dir = await root();
-    final result = <File>[];
-    await for (final entity in dir.list(recursive: true, followLinks: false)) {
-      if (entity is! File) continue;
-      if (keepPaths.contains(entity.path)) continue;
-      result.add(entity);
-    }
-    return result;
-  }
-
-  /// Deletes every file [keepPaths] does not claim. Returns bytes freed.
-  Future<int> deleteOrphans(Set<String> keepPaths) async {
-    var freed = 0;
-    for (final file in await orphans(keepPaths)) {
-      freed += await _deleteQuietly(file);
-    }
-    return freed;
-  }
-
-  /// Empties the media directory outright. Returns bytes freed.
-  ///
-  /// Queue entries survive this — they go back to "queued" and can be
-  /// fetched again — so the list the user curated is not lost with the
-  /// bytes.
+  /// Empties the media directory outright, leftovers from interrupted
+  /// downloads included. Returns bytes freed.
   Future<int> deleteAllMedia() async {
     final dir = await root();
     var freed = 0;

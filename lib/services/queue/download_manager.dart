@@ -327,11 +327,6 @@ class DownloadManager extends ChangeNotifier {
   int get queuedCount =>
       _items.where((i) => i.state == ItemState.queued).length;
 
-  /// Paths the queue still claims, so the cache sweeper knows what to spare.
-  Set<String> get claimedPaths => {
-        for (final i in _items) ...[?i.filePath, ?i.audioPath],
-      };
-
   QueueItem? byId(String id) {
     for (final item in _items) {
       if (item.id == id) return item;
@@ -827,7 +822,6 @@ class DownloadManager extends ChangeNotifier {
     unawaited(_pump());
   }
 
-  /// Re-queues every item whose file is gone, after a cache clear.
   /// Empties the queue: every entry gone, nothing left to fetch.
   ///
   /// This used to put each entry back to queued instead, which handed the
