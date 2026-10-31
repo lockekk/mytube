@@ -332,10 +332,10 @@ class _Subtitle extends StatelessWidget {
       case ItemState.queued:
         // The row the player is already streaming has started — asking
         // for a tap to start it would contradict the transport right
-        // above it. What is still queued is the download, so say that.
+        // above it.
         if (isStreaming) {
           return Text(
-            'Streaming · download queued',
+            'Streaming',
             style: style?.copyWith(color: scheme.primary),
           );
         }
@@ -356,13 +356,16 @@ class _Subtitle extends StatelessWidget {
     }
   }
 
-  /// Streaming earns a word of its own: it explains why something is
-  /// playing that the row says is still downloading.
+  /// One word for what the user is getting from the row: playing it off
+  /// the network, or fetching it in the background. Both at once read as
+  /// two states — "Streaming · Starting…" left people wondering which one
+  /// was true — and the line under the title already shows how far the
+  /// file behind a stream has got.
   static String _downloadingDetail(QueueItem item, bool isStreaming) {
-    final progress = item.progress > 0
+    if (isStreaming) return 'Streaming';
+    return item.progress > 0
         ? 'Downloading ${(item.progress * 100).toStringAsFixed(0)}%'
-        : 'Starting…';
-    return isStreaming ? 'Streaming · $progress' : progress;
+        : 'Downloading…';
   }
 
   static String _readyDetail(QueueItem item) {

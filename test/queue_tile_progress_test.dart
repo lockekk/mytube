@@ -99,7 +99,34 @@ void main() {
     expect(factors, hasLength(2));
     expect(factors, contains(closeTo(0.30, 0.001)));
     expect(factors, contains(closeTo(0.10, 0.001)));
-    expect(find.textContaining('Streaming'), findsOneWidget);
+    // One state, not two: the line already carries the download.
+    expect(find.text('Streaming'), findsOneWidget);
+    expect(find.textContaining('Downloading'), findsNothing);
+  });
+
+  testWidgets('a download nobody is watching says downloading',
+      (tester) async {
+    // Before any bytes it used to say "Starting…", which next to a
+    // stream read as the player starting rather than the download.
+    await _pump(tester, _item(state: ItemState.downloading));
+    expect(find.text('Downloading…'), findsOneWidget);
+
+    await _pump(tester, _item(state: ItemState.downloading, progress: 0.4));
+    expect(find.text('Downloading 40%'), findsOneWidget);
+    expect(find.textContaining('Starting'), findsNothing);
+  });
+
+  testWidgets('a stream that opens before its download starts says streaming',
+      (tester) async {
+    await _pump(
+      tester,
+      _item(state: ItemState.downloading),
+      isCurrent: true,
+      isStreaming: true,
+    );
+
+    expect(find.text('Streaming'), findsOneWidget);
+    expect(find.textContaining('Starting'), findsNothing);
   });
 
   testWidgets('a download with no total yet gets a moving bar',
@@ -149,8 +176,7 @@ void main() {
     );
 
     expect(find.textContaining('tap to start now'), findsNothing);
-    expect(find.textContaining('Streaming'), findsOneWidget);
-    expect(find.textContaining('download queued'), findsOneWidget);
+    expect(find.text('Streaming'), findsOneWidget);
   });
 
   testWidgets('a queued row with nothing behind it is not tappable',
