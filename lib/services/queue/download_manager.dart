@@ -835,6 +835,10 @@ class DownloadManager extends ChangeNotifier {
   /// Cancel first: [_cancelCurrent] puts the item it stops back in the
   /// queue, so a clear before it would leave that one entry behind.
   Future<void> clearAll() async {
+    // Emptied before anything here waits. A cancelled download starts the
+    // next one as it winds down, and with the list still full that was
+    // another item, fetched into a folder about to be wiped.
+    _items.clear();
     await _cancelCurrent();
     for (final id in List.of(_switches.keys)) {
       await cancelSwitch(id);
@@ -844,7 +848,6 @@ class DownloadManager extends ChangeNotifier {
     }
     _retryTimers.clear();
     _epochs.clear();
-    _items.clear();
     _notify();
     // Mark it owed before flushing. [flush] writes only what [_scheduleSave]
     // has marked dirty, so clearing and flushing on its own emptied the list
@@ -965,8 +968,6 @@ class DownloadManager extends ChangeNotifier {
     _notify();
     if (!paused) unawaited(_pump());
   }
-
-  Future<void> cancelCurrent() => _cancelCurrent();
 
   void rememberPosition(String id, int seconds) {
     final item = byId(id);
@@ -1141,6 +1142,8 @@ class DownloadManager extends ChangeNotifier {
 
     final item = next;
     final directory = (await StorageService.instance.root()).path;
+    // Removed, or the queue cleared, while this waited.
+    if (!_items.contains(item)) return;
     item
       ..state = ItemState.downloading
       ..progress = 0

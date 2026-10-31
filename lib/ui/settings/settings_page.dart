@@ -126,9 +126,10 @@ class _SettingsPageState extends State<SettingsPage> {
       // an unlinked file that something still holds open goes on taking up
       // the disk it was deleted to free.
       await _services.player.unload();
-      await _services.queue.cancelCurrent();
-      final freed = await StorageService.instance.deleteAllMedia();
+      // The queue before the files: emptied, it has nothing left to start
+      // downloading into the folder being wiped.
       await _services.queue.clearAll();
+      final freed = await StorageService.instance.deleteAllMedia();
       return l10n.freedBytes(StorageService.formatBytes(freed));
     });
   }
