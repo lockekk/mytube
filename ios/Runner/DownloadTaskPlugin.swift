@@ -18,41 +18,13 @@ import UIKit
 class DownloadTaskPlugin: NSObject, FlutterPlugin {
   static let channelName = "com.mytube.app/downloads"
 
-  /// Listed under BGTaskSchedulerPermittedIdentifiers in Info.plist. Each
-  /// request adds its own suffix.
+  /// Listed with a wildcard under BGTaskSchedulerPermittedIdentifiers in
+  /// Info.plist. Each request adds its own suffix.
   static let taskPrefix = "com.lockekk.mytube.download"
-
-  /// The live instance, for the task handler registered at launch.
-  private static var shared: DownloadTaskPlugin?
-
-  /// Whether the handler is registered. A request submitted without one is
-  /// refused, so none is made.
-  private static var registered = false
-
-  /// Registers the task handler. iOS wants this done once, during launch:
-  /// a second registration of the same identifier ends the app.
-  static func registerTask() {
-    guard #available(iOS 26.0, *), !registered else { return }
-    registered = BGTaskScheduler.shared.register(
-      forTaskWithIdentifier: "\(taskPrefix).*", using: .main
-    ) { task in
-      guard let task = task as? BGContinuedProcessingTask else {
-        task.setTaskCompleted(success: false)
-        return
-      }
-      if let plugin = shared {
-        plugin.began(task)
-      } else {
-        task.setTaskCompleted(success: true)
-      }
-    }
-  }
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(name: channelName, binaryMessenger: registrar.messenger())
-    let instance = DownloadTaskPlugin()
-    registrar.addMethodCallDelegate(instance, channel: channel)
-    shared = instance
+    registrar.addMethodCallDelegate(DownloadTaskPlugin(), channel: channel)
   }
 
   /// What Dart last asked for. Everything here runs on the main queue.
@@ -65,7 +37,10 @@ class DownloadTaskPlugin: NSObject, FlutterPlugin {
 
   /// The running task, as `Any` so the stored property needs no iOS 26.
   private var task: Any?
-  private var submitted = false
+
+  /// The identifier of the request this plugin is working for, submitted
+  /// or begun. A task that begins under any other was given up on first.
+  private var taskId: String?
 
   /// iOS said no to a task in this run, or the user stopped it from the
   /// Lock Screen. Not asked again until the queue next goes idle: asking
@@ -102,39 +77,70 @@ class DownloadTaskPlugin: NSObject, FlutterPlugin {
   }
 
   private func show() -> Bool {
-    if #available(iOS 26.0, *), Self.registered, !refused {
+    if #available(iOS 26.0, *), !refused {
       if let task = task as? BGContinuedProcessingTask {
         report(to: task)
         return true
       }
-      if submitted { return true }
-      let request = BGContinuedProcessingTaskRequest(
-        identifier: "\(Self.taskPrefix).\(UUID().uuidString.prefix(8))",
-        title: title, subtitle: text)
-      // Now or not at all: a download queued behind other apps' work
-      // would start after the user has stopped waiting for it.
-      request.strategy = .fail
-      do {
-        try BGTaskScheduler.shared.submit(request)
-        submitted = true
-        done = 0
-        return true
-      } catch {
-        NSLog("MyTube: no continued processing task: \(error)")
-        refused = true
-      }
+      if taskId != nil || submit() { return true }
+      refused = true
     }
     beginGrace()
     return false
   }
 
+  /// Registers a handler for a new identifier and submits a request under
+  /// it, as a pair.
+  ///
+  /// One handler for the whole wildcard is what iOS refuses: it accepts
+  /// the registration, then ends the app on the submit, with an exception
+  /// Swift cannot catch. And each identifier is registered once only, as
+  /// a second registration of the same one ends the app too, which is
+  /// why every request has a fresh one.
+  @available(iOS 26.0, *)
+  private func submit() -> Bool {
+    let id = "\(Self.taskPrefix).\(UUID().uuidString.prefix(8))"
+    let registered = BGTaskScheduler.shared.register(
+      forTaskWithIdentifier: id, using: .main
+    ) { [weak self] task in
+      guard let task = task as? BGContinuedProcessingTask, let self else {
+        task.setTaskCompleted(success: false)
+        return
+      }
+      self.began(task)
+    }
+    guard registered else {
+      NSLog("MyTube: could not register \(id)")
+      return false
+    }
+    let request = BGContinuedProcessingTaskRequest(identifier: id, title: title, subtitle: text)
+    // Now or not at all: a download queued behind other apps' work
+    // would start after the user has stopped waiting for it.
+    request.strategy = .fail
+    do {
+      try BGTaskScheduler.shared.submit(request)
+      taskId = id
+      done = 0
+      return true
+    } catch {
+      NSLog("MyTube: no continued processing task: \(error)")
+      return false
+    }
+  }
+
   private func stop() {
-    if #available(iOS 26.0, *), let task = task as? BGContinuedProcessingTask {
-      task.progress.completedUnitCount = task.progress.totalUnitCount
-      task.setTaskCompleted(success: true)
+    if #available(iOS 26.0, *) {
+      if let task = task as? BGContinuedProcessingTask {
+        task.progress.completedUnitCount = task.progress.totalUnitCount
+        task.setTaskCompleted(success: true)
+      } else if let taskId {
+        // Submitted and not yet begun: withdrawn, so it does not start
+        // for a queue that is already done.
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: taskId)
+      }
     }
     task = nil
-    submitted = false
+    taskId = nil
     refused = false
     done = 0
     endGrace()
@@ -142,8 +148,9 @@ class DownloadTaskPlugin: NSObject, FlutterPlugin {
 
   @available(iOS 26.0, *)
   private func began(_ task: BGContinuedProcessingTask) {
-    // Dart said stop while iOS was still starting it.
-    guard wanted else {
+    // Given up on before it began: Dart said stop, and may since have
+    // asked again under a new identifier.
+    guard wanted, task.identifier == taskId else {
       task.setTaskCompleted(success: true)
       return
     }
@@ -155,7 +162,7 @@ class DownloadTaskPlugin: NSObject, FlutterPlugin {
       let letGo = {
         guard let self, self.task as AnyObject? === task else { return }
         self.task = nil
-        self.submitted = false
+        self.taskId = nil
         self.refused = true
       }
       if Thread.isMainThread { letGo() } else { DispatchQueue.main.sync(execute: letGo) }
