@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../l10n/l10n.dart';
 import 'debug_logger.dart';
 
 /// When an item may be streamed before its download has finished.
@@ -14,19 +15,21 @@ import 'debug_logger.dart';
 /// user's call rather than a constant.
 enum StreamPolicy {
   /// Never. An item plays when its file has landed, as it always did.
-  off(label: 'Off'),
+  off,
 
   /// On an unmetered connection only.
-  wifiOnly(label: 'Wi-Fi only'),
+  wifiOnly,
 
   /// Whatever the connection.
-  always(label: 'Always');
-
-  const StreamPolicy({required this.label});
+  always;
 
   /// Short name for a segmented button, and the only text Settings
   /// shows for it. The three names say what they do.
-  final String label;
+  String get label => switch (this) {
+        off => L10n.current.streamOff,
+        wifiOnly => L10n.current.streamWifiOnly,
+        always => L10n.current.streamAlways,
+      };
 
   /// Stored in preferences, so the name is part of the file format.
   static StreamPolicy fromName(String? name) => StreamPolicy.values.firstWhere(
@@ -44,13 +47,14 @@ enum StreamPolicy {
 /// download tier is kept per entry, so walking out of the house changes
 /// what the queue fetches rather than what it costs.
 enum DownloadNetwork {
-  wifi(label: 'On Wi-Fi'),
-  cellular(label: 'On mobile data');
-
-  const DownloadNetwork({required this.label});
+  wifi,
+  cellular;
 
   /// Heading for this entry's row in Settings.
-  final String label;
+  String get label => switch (this) {
+        wifi => L10n.current.onWifi,
+        cellular => L10n.current.onMobileData,
+      };
 }
 
 /// Whether the connection in use is one to spend freely on.

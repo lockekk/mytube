@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../l10n/l10n.dart';
 import '../../services/queue/download_manager.dart';
 import '../../services/share/qr_reader.dart';
 import '../../services/share/queue_code.dart';
@@ -221,7 +222,7 @@ class _QueueScanPageState extends State<QueueScanPage>
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        title: const Text('Scan a queue'),
+        title: Text(context.l10n.scanQueue),
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
       ),
@@ -287,22 +288,18 @@ class _Progress extends StatelessWidget {
   final QueueCodeScan scan;
   final bool sawForeignCode;
 
-  String get _message {
+  String _message(AppLocalizations l10n) {
     if (scan.isEmpty) {
-      return sawForeignCode
-          ? 'That is not a MyTube code. Show the queue on your computer first.'
-          : 'Point the camera at the code on your computer.';
+      return sawForeignCode ? l10n.notAMyTubeCode : l10n.pointCamera;
     }
-    if (scan.isComplete) return 'All ${scan.total} codes scanned.';
+    if (scan.isComplete) return l10n.allCodesScanned(scan.total);
 
     // Which one to ask for by name, rather than "one of the others":
     // the desktop side numbers them, so the user can go straight to it.
     final missing = scan.missing;
-    final next = missing.length == 1
-        ? 'code ${missing.single}'
-        : 'codes ${missing.join(', ')}';
-    return 'Scanned ${scan.scanned} of ${scan.total}. '
-        'Now show $next — use the arrows.';
+    return missing.length == 1
+        ? l10n.scannedShowCode(scan.scanned, scan.total, '${missing.single}')
+        : l10n.scannedShowCodes(scan.scanned, scan.total, missing.join(', '));
   }
 
   @override
@@ -319,7 +316,7 @@ class _Progress extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              _message,
+              _message(context.l10n),
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.white, fontSize: 14),
             ),
@@ -369,34 +366,34 @@ class _PlacementSheet extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(AppTheme.gutter, 0, AppTheme.gutter, 4),
             child: Text(
-              '$count ${count == 1 ? 'video' : 'videos'} scanned',
+              context.l10n.videosScanned(count),
               style: theme.textTheme.titleMedium,
             ),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(AppTheme.gutter, 0, AppTheme.gutter, 12),
             child: Text(
-              'Where should they go?',
+              context.l10n.whereShouldTheyGo,
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
           ),
           _PlacementTile(
             icon: LucideIcons.arrowUpToLine,
-            title: 'Play these first',
-            subtitle: 'Goes to the top, ahead of what is queued now',
+            title: context.l10n.playTheseFirst,
+            subtitle: context.l10n.playTheseFirstDetail,
             placement: QueuePlacement.head,
           ),
           _PlacementTile(
             icon: LucideIcons.arrowDownToLine,
-            title: 'Add to the end',
-            subtitle: 'Keeps the queue as it is and follows on',
+            title: context.l10n.addToEnd,
+            subtitle: context.l10n.addToEndDetail,
             placement: QueuePlacement.end,
           ),
           _PlacementTile(
             icon: LucideIcons.replace,
-            title: 'Replace the queue',
-            subtitle: 'Clears what is queued now. Downloaded files are kept',
+            title: context.l10n.replaceQueue,
+            subtitle: context.l10n.replaceQueueDetail,
             placement: QueuePlacement.replace,
           ),
           const SizedBox(height: 4),
@@ -404,7 +401,7 @@ class _PlacementSheet extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
             child: TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
+              child: Text(context.l10n.cancel),
             ),
           ),
         ],
@@ -446,12 +443,10 @@ class _ScannerError extends StatelessWidget {
   final _CameraProblem problem;
   final VoidCallback onRetry;
 
-  String get _message => switch (problem) {
-        _CameraProblem.denied =>
-          'MyTube needs the camera to read a code. Allow it in Android '
-              'Settings → Apps → MyTube → Permissions.',
-        _CameraProblem.none => 'This device has no camera to scan with.',
-        _CameraProblem.failed => 'The camera could not be started.',
+  String _message(AppLocalizations l10n) => switch (problem) {
+        _CameraProblem.denied => l10n.cameraDenied,
+        _CameraProblem.none => l10n.noCamera,
+        _CameraProblem.failed => l10n.cameraFailed,
       };
 
   @override
@@ -465,7 +460,7 @@ class _ScannerError extends StatelessWidget {
             const Icon(LucideIcons.cameraOff, size: 40, color: Colors.white54),
             const SizedBox(height: 14),
             Text(
-              _message,
+              _message(context.l10n),
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.white, fontSize: 14),
             ),
@@ -474,7 +469,7 @@ class _ScannerError extends StatelessWidget {
               OutlinedButton(
                 onPressed: onRetry,
                 style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
-                child: const Text('Try again'),
+                child: Text(context.l10n.tryAgain),
               ),
           ],
         ),

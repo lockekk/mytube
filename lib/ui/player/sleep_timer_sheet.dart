@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../l10n/l10n.dart';
 import '../../services/core/app_services.dart';
 import '../../services/core/settings_service.dart';
 import '../../services/playback/player_service.dart';
@@ -28,10 +29,11 @@ String formatRemaining(Duration d) {
 
 /// Coarser form for an estimate, where seconds are noise: `1h 42m`.
 String formatApprox(Duration d) {
-  if (d.inMinutes < 1) return 'under a minute';
+  final l10n = L10n.current;
+  if (d.inMinutes < 1) return l10n.underAMinute;
   final h = d.inHours;
   final m = d.inMinutes.remainder(60);
-  return h > 0 ? '${h}h ${m}m' : '${m}m';
+  return h > 0 ? l10n.approxHoursMinutes(h, m) : l10n.approxMinutes(m);
 }
 
 /// What the app bar shows for the running timer, or null when none is.
@@ -47,10 +49,12 @@ String? sleepTimerLabel(SleepTimer timer, PlayerService player) {
       return remaining == null ? null : formatRemaining(remaining);
     case SleepMode.endOfFile:
       final remaining = player.currentRemaining;
-      return remaining == null ? 'File' : formatRemaining(remaining);
+      return remaining == null
+          ? L10n.current.sleepLabelFile
+          : formatRemaining(remaining);
     case SleepMode.endOfQueue:
       final remaining = player.queueRemaining;
-      if (remaining.total == Duration.zero) return 'Queue';
+      if (remaining.total == Duration.zero) return L10n.current.sleepLabelQueue;
       return '${formatApprox(remaining.total)}${remaining.partial ? '+' : ''}';
   }
 }
@@ -83,6 +87,7 @@ class _SleepTimerSheet extends StatelessWidget {
           builder: (context, _) {
             final theme = Theme.of(context);
             final scheme = theme.colorScheme;
+            final l10n = context.l10n;
 
             return Column(
               mainAxisSize: MainAxisSize.min,
@@ -92,12 +97,12 @@ class _SleepTimerSheet extends StatelessWidget {
                   children: [
                     const Icon(LucideIcons.moon, size: 18),
                     const SizedBox(width: 10),
-                    Text('Sleep timer', style: theme.textTheme.titleMedium),
+                    Text(l10n.sleepTimer, style: theme.textTheme.titleMedium),
                   ],
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  _status(timer, player),
+                  _status(l10n, timer, player),
                   style: theme.textTheme.bodySmall
                       ?.copyWith(color: scheme.onSurfaceVariant),
                 ),
@@ -105,11 +110,11 @@ class _SleepTimerSheet extends StatelessWidget {
 
                 Row(
                   children: [
-                    Text('After a while',
+                    Text(l10n.afterAWhile,
                         style: theme.textTheme.labelMedium
                             ?.copyWith(color: scheme.onSurfaceVariant)),
                     const SizedBox(width: 6),
-                    Text('· hold to change',
+                    Text(l10n.holdToChange,
                         style: theme.textTheme.labelSmall
                             ?.copyWith(color: scheme.onSurfaceVariant)),
                   ],
@@ -149,14 +154,14 @@ class _SleepTimerSheet extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
 
-                Text('At a stopping point',
+                Text(l10n.atAStoppingPoint,
                     style: theme.textTheme.labelMedium
                         ?.copyWith(color: scheme.onSurfaceVariant)),
                 const SizedBox(height: 4),
                 _BoundaryOption(
                   icon: LucideIcons.fileAudio,
-                  title: 'End of this item',
-                  detail: _fileDetail(player),
+                  title: l10n.endOfThisItem,
+                  detail: _fileDetail(l10n, player),
                   selected: timer.mode == SleepMode.endOfFile,
                   enabled: player.hasMedia,
                   onTap: () {
@@ -166,8 +171,8 @@ class _SleepTimerSheet extends StatelessWidget {
                 ),
                 _BoundaryOption(
                   icon: LucideIcons.listMusic,
-                  title: 'End of the queue',
-                  detail: _queueDetail(player),
+                  title: l10n.endOfTheQueue,
+                  detail: _queueDetail(l10n, player),
                   selected: timer.mode == SleepMode.endOfQueue,
                   enabled: player.hasMedia,
                   onTap: () {
@@ -185,7 +190,7 @@ class _SleepTimerSheet extends StatelessWidget {
                           onPressed: () =>
                               timer.extend(const Duration(minutes: 10)),
                           icon: const Icon(LucideIcons.plus, size: 16),
-                          label: const Text('10 min'),
+                          label: Text(l10n.minutesCount(10)),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -198,11 +203,11 @@ class _SleepTimerSheet extends StatelessWidget {
                                 Navigator.of(context).pop();
                               },
                               icon: const Icon(LucideIcons.x, size: 16),
-                              label: const Text('Cancel timer'),
+                              label: Text(l10n.cancelTimer),
                             )
                           : OutlinedButton(
                               onPressed: () => Navigator.of(context).pop(),
-                              child: const Text('Close'),
+                              child: Text(l10n.close),
                             ),
                     ),
                   ],
@@ -230,40 +235,44 @@ class _SleepTimerSheet extends StatelessWidget {
     if (chosen != null) await settings.setSleepTimerPreset(index, chosen);
   }
 
-  static String _status(SleepTimer timer, PlayerService player) {
+  static String _status(
+    AppLocalizations l10n,
+    SleepTimer timer,
+    PlayerService player,
+  ) {
     switch (timer.mode) {
       case SleepMode.off:
-        return 'Playback fades out and stops when the timer runs out.';
+        return l10n.sleepStatusOff;
       case SleepMode.duration:
         final remaining = timer.remaining;
         return remaining == null
-            ? 'Counting down.'
-            : 'Stopping in ${formatRemaining(remaining)}.';
+            ? l10n.sleepStatusCounting
+            : l10n.sleepStatusStoppingIn(formatRemaining(remaining));
       case SleepMode.endOfFile:
-        return 'Stopping when this item finishes.';
+        return l10n.sleepStatusEndOfItem;
       case SleepMode.endOfQueue:
-        return 'Stopping when the queue finishes.';
+        return l10n.sleepStatusEndOfQueue;
     }
   }
 
-  static String _fileDetail(PlayerService player) {
-    if (!player.hasMedia) return 'Nothing is playing';
+  static String _fileDetail(AppLocalizations l10n, PlayerService player) {
+    if (!player.hasMedia) return l10n.nothingPlaying;
     final remaining = player.currentRemaining;
     return remaining == null
-        ? 'Length not known yet'
-        : '${formatRemaining(remaining)} left';
+        ? l10n.lengthUnknown
+        : l10n.timeLeft(formatRemaining(remaining));
   }
 
-  static String _queueDetail(PlayerService player) {
-    if (!player.hasMedia) return 'Nothing is playing';
+  static String _queueDetail(AppLocalizations l10n, PlayerService player) {
+    if (!player.hasMedia) return l10n.nothingPlaying;
     final remaining = player.queueRemaining;
-    if (remaining.total == Duration.zero) return 'Nothing left to play';
+    if (remaining.total == Duration.zero) return l10n.nothingLeftToPlay;
     final approx = formatApprox(remaining.total);
     // A "+" would be too subtle for something that can be badly off:
     // an item that has not downloaded yet has no length to count.
     return remaining.partial
-        ? 'At least $approx left — some lengths not known yet'
-        : '$approx left';
+        ? l10n.atLeastLeft(approx)
+        : l10n.timeLeft(approx);
   }
 }
 
@@ -341,7 +350,7 @@ class _PresetBlock extends StatelessWidget {
                     ?.copyWith(fontWeight: FontWeight.w700),
               ),
               Text(
-                'min',
+                context.l10n.minutesShort,
                 style: theme.textTheme.labelSmall
                     ?.copyWith(color: scheme.onSurfaceVariant),
               ),
@@ -378,14 +387,15 @@ class _PresetEditorState extends State<_PresetEditor> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
 
     return AlertDialog(
-      title: const Text('Edit this duration'),
+      title: Text(l10n.editDuration),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            '$_minutes min',
+            l10n.minutesCount(_minutes),
             style: theme.textTheme.headlineSmall
                 ?.copyWith(fontWeight: FontWeight.w700),
           ),
@@ -396,7 +406,7 @@ class _PresetEditorState extends State<_PresetEditor> {
           Row(
             children: [
               IconButton(
-                tooltip: 'One minute less',
+                tooltip: l10n.oneMinuteLess,
                 onPressed: _minutes > _min ? () => _nudge(-1) : null,
                 icon: const Icon(LucideIcons.minus, size: 18),
               ),
@@ -406,20 +416,20 @@ class _PresetEditorState extends State<_PresetEditor> {
                   min: _min.toDouble(),
                   max: _max.toDouble(),
                   divisions: _max - _min,
-                  label: '$_minutes min',
+                  label: l10n.minutesCount(_minutes),
                   onChanged: (value) =>
                       setState(() => _minutes = value.round()),
                 ),
               ),
               IconButton(
-                tooltip: 'One minute more',
+                tooltip: l10n.oneMinuteMore,
                 onPressed: _minutes < _max ? () => _nudge(1) : null,
                 icon: const Icon(LucideIcons.plus, size: 18),
               ),
             ],
           ),
           Text(
-            '$_min to $_max minutes',
+            l10n.minutesRange(_min, _max),
             style: theme.textTheme.bodySmall
                 ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
@@ -428,11 +438,11 @@ class _PresetEditorState extends State<_PresetEditor> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_minutes),
-          child: const Text('Save'),
+          child: Text(l10n.save),
         ),
       ],
     );

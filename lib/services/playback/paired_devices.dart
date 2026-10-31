@@ -2,21 +2,26 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../../l10n/l10n.dart';
 import '../core/debug_logger.dart';
 
 /// What a Bluetooth device says it is, so a list of names can be told
 /// apart at a glance. The device itself knows, and "which of these is
 /// the car" is the only question being asked of it.
 enum PairedKind {
-  car('Car audio'),
-  handsfree('Hands-free'),
-  headphones('Headphones'),
-  speaker('Speaker'),
-  other('Bluetooth audio');
+  car,
+  handsfree,
+  headphones,
+  speaker,
+  other;
 
-  const PairedKind(this.label);
-
-  final String label;
+  String get label => switch (this) {
+        car => L10n.current.deviceCar,
+        handsfree => L10n.current.deviceHandsfree,
+        headphones => L10n.current.deviceHeadphones,
+        speaker => L10n.current.deviceSpeaker,
+        other => L10n.current.deviceOther,
+      };
 
   static PairedKind fromName(String? name) =>
       values.firstWhere((k) => k.name == name, orElse: () => PairedKind.other);

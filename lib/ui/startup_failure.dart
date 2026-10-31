@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/l10n.dart';
+
 /// Shown when the app cannot start.
 ///
 /// Exists so a startup failure is readable on the device itself. The
@@ -15,20 +17,19 @@ class StartupFailureApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final detail = '$error\n\n${stack ?? ''}'.trim();
+    // Settings may never have loaded, so this is the phone's language.
+    final l10n = L10n.current;
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true),
       home: Scaffold(
-        appBar: AppBar(title: const Text('MyTube could not start')),
+        appBar: AppBar(title: Text(l10n.couldNotStart)),
         body: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
-                'Something failed while starting up. The details below '
-                'say what.',
-              ),
+              Text(l10n.startupFailedDetail),
               const SizedBox(height: 12),
               Expanded(
                 child: Container(
@@ -53,7 +54,7 @@ class StartupFailureApp extends StatelessWidget {
               FilledButton.icon(
                 onPressed: () => Clipboard.setData(ClipboardData(text: detail)),
                 icon: const Icon(Icons.copy, size: 16),
-                label: const Text('Copy the details'),
+                label: Text(l10n.copyDetails),
               ),
             ],
           ),

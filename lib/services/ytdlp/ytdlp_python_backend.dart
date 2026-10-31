@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:serious_python_platform_interface/serious_python_platform_interface.dart';
 
+import '../../l10n/l10n.dart';
 import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
 import 'merged_progress.dart';
@@ -176,7 +177,7 @@ class YtdlpPythonBackend implements YtdlpBackend {
   @override
   Future<String?> unavailableReason() async {
     if (await isAvailable()) return null;
-    return _startError ?? 'The bundled yt-dlp failed to start.';
+    return _startError ?? L10n.current.ytdlpFailedToStart;
   }
 
   @override

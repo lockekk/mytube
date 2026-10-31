@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:mytube/l10n/l10n.dart';
 import 'package:mytube/services/share/queue_code.dart';
 import 'package:mytube/ui/transfer/queue_qr_dialog.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -19,7 +20,10 @@ Future<void> pumpDialog(WidgetTester tester, List<String> urls) async {
   addTearDown(tester.view.resetDevicePixelRatio);
 
   await tester.pumpWidget(
-    MaterialApp(home: Scaffold(body: QueueQrDialog(urls: urls))),
+    MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      home: Scaffold(body: QueueQrDialog(urls: urls)),
+    ),
   );
   await tester.pump();
 }

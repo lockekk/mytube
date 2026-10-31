@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../../l10n/l10n.dart';
 import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
 import 'desktop_tools.dart';
@@ -44,7 +45,7 @@ class YtdlpProcessBackend implements YtdlpBackend {
   @override
   Future<String?> unavailableReason() async {
     if (await isAvailable()) return null;
-    return 'yt-dlp was not found. Install it from Settings, or put it on PATH.';
+    return L10n.current.ytdlpNotFound;
   }
 
   @override

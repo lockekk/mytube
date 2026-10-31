@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../l10n/l10n.dart';
 import '../../models/queue_item.dart';
 import '../../services/core/app_services.dart';
 import '../../services/queue/download_manager.dart';
@@ -194,11 +195,11 @@ class _HomePageState extends State<HomePage> {
       case AddOutcome.added:
         _urlController.clear();
         _closeAdding();
-        _toast('Added to the queue.');
+        _toast(context.l10n.addedToQueue);
       case AddOutcome.duplicate:
         _urlController.clear();
         _closeAdding();
-        _toast('Already in the queue.');
+        _toast(context.l10n.alreadyInQueue);
       case AddOutcome.playlist:
         // Expanded but not queued. Clear the field first: whatever the
         // user decides, the link has been dealt with.
@@ -210,12 +211,12 @@ class _HomePageState extends State<HomePage> {
         // Left as typed, like a rejection: a playlist that could not be
         // read is often a private or region-locked one, and the link is
         // still the thing worth keeping.
-        _toast(result.message ?? 'Could not read that link.');
+        _toast(result.message ?? context.l10n.couldNotReadLink);
       case AddOutcome.rejected:
         // Left open, and left as typed: the text is nearly always a
         // link with something wrong with it, and clearing it would
         // throw away the part worth correcting.
-        _toast('That does not look like a link.');
+        _toast(context.l10n.notALink);
     }
   }
 
@@ -232,30 +233,30 @@ class _HomePageState extends State<HomePage> {
         final result = await _services.addUrl(info.entries.first.url);
         if (!mounted) return;
         _toast(result.outcome == AddOutcome.duplicate
-            ? 'Already in the queue.'
-            : 'Added to the queue.');
+            ? context.l10n.alreadyInQueue
+            : context.l10n.addedToQueue);
       case _PlaylistChoice.all:
         final result = await _services.addPlaylist(info.entries);
         if (!mounted) return;
-        _toast(_addedMessage(result));
+        _toast(_addedMessage(context.l10n, result));
     }
   }
 
-  static String _addedMessage(AddAllResult result) {
+  static String _addedMessage(AppLocalizations l10n, AddAllResult result) {
     final added = result.added.length;
     final skipped = result.duplicates;
-    if (added == 0) return 'Already in the queue.';
-    final videos = added == 1 ? '1 video' : '$added videos';
+    if (added == 0) return l10n.alreadyInQueue;
     return skipped == 0
-        ? 'Added $videos.'
-        : 'Added $videos; $skipped already queued.';
+        ? l10n.addedVideos(added)
+        : l10n.addedVideosSkipped(added, skipped);
   }
 
   Future<void> _pasteAndAdd() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
     final text = data?.text?.trim();
     if (text == null || text.isEmpty) {
-      _toast('Clipboard is empty.');
+      _toast(context.l10n.clipboardEmpty);
       return;
     }
     _urlController.text = text;
@@ -270,7 +271,7 @@ class _HomePageState extends State<HomePage> {
     // Swapping the field's text mid-probe would show one link while
     // another is being read.
     if (_busy) {
-      _toast('Still reading the last link.');
+      _toast(context.l10n.stillReadingLink);
       return;
     }
     _urlController.text = text;
@@ -287,7 +288,7 @@ class _HomePageState extends State<HomePage> {
       placement: scanned.placement,
     );
     if (!mounted) return;
-    _toast(_addedMessage(result));
+    _toast(_addedMessage(context.l10n, result));
   }
 
   /// Starts [item]. No navigation: the player pane sits at the top of
@@ -306,7 +307,7 @@ class _HomePageState extends State<HomePage> {
     // Still nothing: the probe failed, or the setting and the connection
     // between them said no. Either way the item plays when it lands.
     if (!item.canStartNow) {
-      _toast('Not ready yet — it will play when the download finishes.');
+      if (mounted) _toast(context.l10n.notReadyYet);
       return;
     }
     await player.playItem(item);
@@ -332,7 +333,7 @@ class _HomePageState extends State<HomePage> {
     await _services.queue.restart(item.id);
     if (!mounted) return;
     if (!wasPlaying) {
-      _toast('Starting over.');
+      _toast(context.l10n.startingOver);
       return;
     }
     await _play(item);
@@ -347,7 +348,7 @@ class _HomePageState extends State<HomePage> {
       if (refetches) {
         // The file was discarded and the item re-queued, so there is
         // nothing to play until the download finishes.
-        if (mounted) _toast('Re-downloading as video.');
+        if (mounted) _toast(context.l10n.redownloadingAsVideo);
         return;
       }
     }
@@ -435,7 +436,7 @@ class _HomePageState extends State<HomePage> {
               ),
               actions: [
                 IconButton(
-                  tooltip: _adding ? 'Close' : 'Add a link',
+                  tooltip: _adding ? context.l10n.close : context.l10n.addLink,
                   onPressed: _toggleAdding,
                   icon: Icon(
                     _adding ? LucideIcons.x : LucideIcons.plus,
@@ -456,7 +457,7 @@ class _HomePageState extends State<HomePage> {
                         return const SizedBox.shrink();
                       }
                       return IconButton(
-                        tooltip: 'Send the queue to your phone',
+                        tooltip: context.l10n.sendQueueToPhone,
                         onPressed: () => showQueueQrDialog(context),
                         icon: const Icon(LucideIcons.qrCode, size: 18),
                       );
@@ -464,7 +465,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                 if (queueScanSupported)
                   IconButton(
-                    tooltip: 'Scan a queue',
+                    tooltip: context.l10n.scanQueue,
                     onPressed: _scanQueue,
                     icon: const Icon(LucideIcons.scanLine, size: 19),
                   ),
@@ -483,7 +484,7 @@ class _HomePageState extends State<HomePage> {
                       // cannot tell you.
                       if (label == null) {
                         return IconButton(
-                          tooltip: 'Sleep timer',
+                          tooltip: context.l10n.sleepTimer,
                           onPressed: () => showSleepTimerSheet(context),
                           icon: const Icon(LucideIcons.moon, size: 17),
                         );
@@ -507,7 +508,9 @@ class _HomePageState extends State<HomePage> {
                       return const SizedBox.shrink();
                     }
                     return IconButton(
-                      tooltip: _locked ? 'Unlock' : 'Lock the controls',
+                      tooltip: _locked
+                          ? context.l10n.unlock
+                          : context.l10n.lockControls,
                       onPressed: _toggleLock,
                       icon: Icon(
                         _locked ? LucideIcons.lock : LucideIcons.unlock,
@@ -520,7 +523,7 @@ class _HomePageState extends State<HomePage> {
                   },
                 ),
                 IconButton(
-                  tooltip: 'Settings',
+                  tooltip: context.l10n.settings,
                   icon: const Icon(LucideIcons.settings, size: 19),
                   onPressed: () async {
                     await Navigator.of(context).push(
@@ -796,13 +799,12 @@ class _EmptyState extends StatelessWidget {
             Icon(LucideIcons.listMusic, size: 40, color: scheme.outline),
             const SizedBox(height: 14),
             Text(
-              'Nothing queued',
+              context.l10n.nothingQueued,
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 6),
             Text(
-              'Share a video from YouTube to MyTube, '
-              'or add a link with + above.',
+              context.l10n.emptyHint,
               textAlign: TextAlign.center,
               style: Theme.of(context)
                   .textTheme
@@ -833,18 +835,18 @@ class _PlaylistDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final count = info.entries.length;
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     return AlertDialog(
       title: Text(info.title, maxLines: 2, overflow: TextOverflow.ellipsis),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('$count videos'),
+          Text(l10n.videoCount(count)),
           if (info.truncated) ...[
             const SizedBox(height: 8),
             Text(
-              'This list is longer than $count; only the first $count can '
-              'be added at once.',
+              l10n.playlistTruncated(count),
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
@@ -854,16 +856,16 @@ class _PlaylistDialog extends StatelessWidget {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.cancel),
         ),
         TextButton(
           onPressed: () =>
               Navigator.of(context).pop(_PlaylistChoice.first),
-          child: const Text('Just the first'),
+          child: Text(l10n.justTheFirst),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_PlaylistChoice.all),
-          child: Text('Add all $count'),
+          child: Text(l10n.addAllCount(count)),
         ),
       ],
     );
@@ -905,8 +907,8 @@ class _AddUrlBar extends StatelessWidget {
               autocorrect: false,
               decoration: InputDecoration(
                 hintText: busy
-                    ? 'Reading the playlist…'
-                    : 'Paste a video or playlist link',
+                    ? context.l10n.readingPlaylist
+                    : context.l10n.pasteLinkHint,
                 prefixIcon: const Icon(LucideIcons.link, size: 17),
               ),
             ),
@@ -924,7 +926,7 @@ class _AddUrlBar extends StatelessWidget {
                     ),
                   )
                 : IconButton.filledTonal(
-                    tooltip: 'Paste and add',
+                    tooltip: context.l10n.pasteAndAdd,
                     onPressed: onPaste,
                     icon: const Icon(Icons.content_paste, size: 18),
                   ),
@@ -961,7 +963,7 @@ class _SetupBanner extends StatelessWidget {
                   ?.copyWith(color: scheme.onErrorContainer),
             ),
           ),
-          TextButton(onPressed: onOpenSettings, child: const Text('Fix')),
+          TextButton(onPressed: onOpenSettings, child: Text(context.l10n.fix)),
         ],
       ),
     );
@@ -998,7 +1000,7 @@ class _DropHint extends StatelessWidget {
                   children: [
                     Icon(LucideIcons.listPlus, size: 36, color: scheme.primary),
                     const SizedBox(height: 12),
-                    Text('Drop to add to the queue',
+                    Text(context.l10n.dropToAdd,
                         style: theme.textTheme.titleMedium),
                   ],
                 ),
@@ -1023,7 +1025,7 @@ class _UnlockButton extends StatelessWidget {
       color: Colors.black54,
       shape: const CircleBorder(),
       child: IconButton(
-        tooltip: 'Unlock',
+        tooltip: context.l10n.unlock,
         onPressed: onPressed,
         icon: const Icon(LucideIcons.lock, size: 18, color: Colors.white),
       ),

@@ -1,0 +1,513 @@
+{
+  "@@locale": "en",
+  "cancel": "Cancel",
+  "close": "Close",
+  "done": "Done",
+  "save": "Save",
+  "delete": "Delete",
+  "retry": "Retry",
+  "downloadFailed": "Download failed",
+  "retryingCount": "Retrying… ({count} of {max})",
+  "@retryingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "statusStreaming": "Streaming",
+  "statusDownloading": "Downloading…",
+  "statusDownloadingPercent": "Downloading {percent}%",
+  "@statusDownloadingPercent": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "statusRetrying": "Retrying…",
+  "statusQueued": "Queued",
+  "statusQueuedTapToStart": "Queued · tap to start now",
+  "modeAudio": "Audio",
+  "modeVideo": "Video",
+  "more": "More",
+  "play": "Play",
+  "pause": "Pause",
+  "streamsNow": "Streams now",
+  "listenOnly": "Listen only",
+  "playAsVideo": "Play as video",
+  "downloadsAgain": "Downloads again",
+  "copyLink": "Copy link",
+  "openInYoutube": "YouTube",
+  "showError": "Show error",
+  "restart": "Restart",
+  "remove": "Remove",
+  "linkCopied": "Link copied",
+  "couldNotOpenYoutube": "Could not open YouTube",
+  "noErrorDetail": "No detail was reported.",
+  "addedToQueue": "Added to the queue.",
+  "alreadyInQueue": "Already in the queue.",
+  "couldNotReadLink": "Could not read that link.",
+  "notALink": "That does not look like a link.",
+  "addedVideos": "Added {count, plural, =1{1 video} other{{count} videos}}.",
+  "@addedVideos": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "addedVideosSkipped": "Added {count, plural, =1{1 video} other{{count} videos}}; {skipped} already queued.",
+  "@addedVideosSkipped": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      }
+    }
+  },
+  "clipboardEmpty": "Clipboard is empty.",
+  "stillReadingLink": "Still reading the last link.",
+  "notReadyYet": "Not ready yet — it will play when the download finishes.",
+  "startingOver": "Starting over.",
+  "redownloadingAsVideo": "Re-downloading as video.",
+  "addLink": "Add a link",
+  "sendQueueToPhone": "Send the queue to your phone",
+  "scanQueue": "Scan a queue",
+  "sleepTimer": "Sleep timer",
+  "unlock": "Unlock",
+  "lockControls": "Lock the controls",
+  "settings": "Settings",
+  "nothingQueued": "Nothing queued",
+  "emptyHint": "Share a video from YouTube to MyTube, or add a link with + above.",
+  "videoCount": "{count, plural, =1{1 video} other{{count} videos}}",
+  "@videoCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "playlistTruncated": "This list is longer than {count}; only the first {count} can be added at once.",
+  "@playlistTruncated": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "justTheFirst": "Just the first",
+  "addAllCount": "Add all {count}",
+  "@addAllCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "readingPlaylist": "Reading the playlist…",
+  "pasteLinkHint": "Paste a video or playlist link",
+  "pasteAndAdd": "Paste and add",
+  "fix": "Fix",
+  "dropToAdd": "Drop to add to the queue",
+  "queuedTitle": "Queued: {title}",
+  "@queuedTitle": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "shareHadNoLink": "That share had no link in it.",
+  "secondsCount": "{count, plural, =1{1 second} other{{count} seconds}}",
+  "@secondsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "tapToShowPicture": "Tap to show the picture",
+  "pictureStoppedAway": "Stopped while you were away, to save battery",
+  "quality": "Quality",
+  "audioOnly": "Audio only",
+  "gettingQuality": "Getting {label}. It takes over once it has downloaded.",
+  "@gettingQuality": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "qualityGone": "YouTube no longer has {label} for this video.",
+  "@qualityGone": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "couldNotGetQuality": "Couldn't get {label}. {error}",
+  "@couldNotGetQuality": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "couldNotCheckSizes": "Couldn't check the sizes. {error}",
+  "@couldNotCheckSizes": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "playbackSpeed": "Playback speed",
+  "speedNormal": "Normal",
+  "previous": "Previous",
+  "next": "Next",
+  "forwardSeconds": "Forward {seconds}s",
+  "@forwardSeconds": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "backSeconds": "Back {seconds}s",
+  "@backSeconds": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "fullscreen": "Fullscreen",
+  "leaveFullscreen": "Leave fullscreen",
+  "underAMinute": "under a minute",
+  "approxHoursMinutes": "{hours}h {minutes}m",
+  "@approxHoursMinutes": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      },
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "approxMinutes": "{minutes}m",
+  "@approxMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "sleepLabelFile": "File",
+  "sleepLabelQueue": "Queue",
+  "afterAWhile": "After a while",
+  "holdToChange": "· hold to change",
+  "atAStoppingPoint": "At a stopping point",
+  "endOfThisItem": "End of this item",
+  "endOfTheQueue": "End of the queue",
+  "cancelTimer": "Cancel timer",
+  "sleepStatusOff": "Playback fades out and stops when the timer runs out.",
+  "sleepStatusCounting": "Counting down.",
+  "sleepStatusStoppingIn": "Stopping in {time}.",
+  "@sleepStatusStoppingIn": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "sleepStatusEndOfItem": "Stopping when this item finishes.",
+  "sleepStatusEndOfQueue": "Stopping when the queue finishes.",
+  "nothingPlaying": "Nothing is playing",
+  "lengthUnknown": "Length not known yet",
+  "timeLeft": "{time} left",
+  "@timeLeft": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "nothingLeftToPlay": "Nothing left to play",
+  "atLeastLeft": "At least {time} left — some lengths not known yet",
+  "@atLeastLeft": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "minutesShort": "min",
+  "minutesCount": "{minutes} min",
+  "@minutesCount": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "editDuration": "Edit this duration",
+  "oneMinuteLess": "One minute less",
+  "oneMinuteMore": "One minute more",
+  "minutesRange": "{min} to {max} minutes",
+  "@minutesRange": {
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "notAMyTubeCode": "That is not a MyTube code. Show the queue on your computer first.",
+  "pointCamera": "Point the camera at the code on your computer.",
+  "allCodesScanned": "All {total} codes scanned.",
+  "@allCodesScanned": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "scannedShowCode": "Scanned {scanned} of {total}. Now show code {code} — use the arrows.",
+  "@scannedShowCode": {
+    "placeholders": {
+      "scanned": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "scannedShowCodes": "Scanned {scanned} of {total}. Now show codes {codes} — use the arrows.",
+  "@scannedShowCodes": {
+    "placeholders": {
+      "scanned": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "codes": {
+        "type": "String"
+      }
+    }
+  },
+  "videosScanned": "{count, plural, =1{1 video scanned} other{{count} videos scanned}}",
+  "@videosScanned": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "whereShouldTheyGo": "Where should they go?",
+  "playTheseFirst": "Play these first",
+  "playTheseFirstDetail": "Goes to the top, ahead of what is queued now",
+  "addToEnd": "Add to the end",
+  "addToEndDetail": "Keeps the queue as it is and follows on",
+  "replaceQueue": "Replace the queue",
+  "replaceQueueDetail": "Clears what is queued now. Downloaded files are kept",
+  "cameraDenied": "MyTube needs the camera to read a code. Allow it in Android Settings → Apps → MyTube → Permissions.",
+  "noCamera": "This device has no camera to scan with.",
+  "cameraFailed": "The camera could not be started.",
+  "tryAgain": "Try again",
+  "nothingToSend": "There is nothing in the queue to send.",
+  "qrInstructions": "Open MyTube on your phone, tap the scan button, and point it at this.",
+  "qrRange": "Videos {range} of {total} — show every code, in any order.",
+  "@qrRange": {
+    "placeholders": {
+      "range": {
+        "type": "String"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "qrDropped": "{count} could not be sent: the link is too long to fit in a code.",
+  "@qrDropped": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "previousCode": "Previous code",
+  "nextCode": "Next code",
+  "codeOf": "Code {index} of {total}",
+  "@codeOf": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "couldNotStart": "MyTube could not start",
+  "startupFailedDetail": "Something failed while starting up. The details below say what.",
+  "copyDetails": "Copy the details",
+  "ytdlpUnavailable": "yt-dlp is unavailable.",
+  "ytdlpUpdateAvailable": "Update available: {version}.",
+  "@ytdlpUpdateAvailable": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "ytdlpUpToDate": "yt-dlp is up to date.",
+  "ytdlpInstalledVersion": "yt-dlp {version} is installed.",
+  "@ytdlpInstalledVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "deleteEverythingTitle": "Delete everything?",
+  "deleteEverythingBody": "Every downloaded file is removed and the queue is emptied. This cannot be undone.",
+  "freedBytes": "Freed {size}.",
+  "@freedBytes": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "noneBlocked": "None blocked",
+  "blockedDevices": "Not allowed to start playback: {names}",
+  "@blockedDevices": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "bluetoothDevices": "Bluetooth devices",
+  "bluetoothExplainer": "A ticked device may not start playback when it connects. It can still control what is already playing.",
+  "bluetoothListUnreadable": "MyTube could not read the paired list, so it can only offer devices it has seen. Connect the device once with MyTube running and it will appear here.",
+  "bluetoothNonePaired": "No Bluetooth audio devices are paired with this phone.",
+  "sectionDownloader": "Downloader",
+  "download": "Download",
+  "preferH264": "Prefer H.264 (easier on the battery, up to 1080p)",
+  "keepYtdlpUpdated": "Keep yt-dlp up to date",
+  "sectionPlayback": "Playback",
+  "streamWhileDownloading": "Stream while downloading",
+  "playSharedRightAway": "Play shared links right away",
+  "keepScreenOn": "Keep the screen on for video",
+  "playNextAutomatically": "Play the next item automatically",
+  "rememberPosition": "Remember playback position",
+  "matchYoutubeVolume": "Match YouTube’s volume",
+  "sectionAppearance": "Appearance",
+  "theme": "Theme",
+  "followSystem": "System",
+  "themeLight": "Light",
+  "themeDark": "Dark",
+  "language": "Language",
+  "darkOnSleepTimer": "Go dark when the sleep timer starts",
+  "sectionStorage": "Storage",
+  "downloadedMedia": "Downloaded media",
+  "measuring": "Measuring…",
+  "deleteAll": "Delete all",
+  "sectionAbout": "About",
+  "notAvailable": "Not available",
+  "unknownVersion": "unknown version",
+  "ytdlpOutdated": "{installed} — {latest} is available",
+  "@ytdlpOutdated": {
+    "placeholders": {
+      "installed": {
+        "type": "String"
+      },
+      "latest": {
+        "type": "String"
+      }
+    }
+  },
+  "ytdlpInstallable": "{installed} — {latest} can be installed",
+  "@ytdlpInstallable": {
+    "placeholders": {
+      "installed": {
+        "type": "String"
+      },
+      "latest": {
+        "type": "String"
+      }
+    }
+  },
+  "ytdlpCurrent": "{installed} (up to date)",
+  "@ytdlpCurrent": {
+    "placeholders": {
+      "installed": {
+        "type": "String"
+      }
+    }
+  },
+  "update": "Update",
+  "install": "Install",
+  "check": "Check",
+  "couldNotOpenBrowser": "Could not open the browser.",
+  "versionLabel": "Version {version}",
+  "@versionLabel": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "sourceCode": "Source code",
+  "supportMyTube": "Support MyTube",
+  "streamOff": "Off",
+  "streamWifiOnly": "Wi-Fi only",
+  "streamAlways": "Always",
+  "onWifi": "On Wi-Fi",
+  "onMobileData": "On mobile data",
+  "downloadBest": "Best",
+  "deviceCar": "Car audio",
+  "deviceHandsfree": "Hands-free",
+  "deviceHeadphones": "Headphones",
+  "deviceSpeaker": "Speaker",
+  "deviceOther": "Bluetooth audio",
+  "errBotCheck": "YouTube's bot check stopped it.",
+  "errTooManyRequests": "Too many requests. Try later.",
+  "errRefused": "The site refused it.",
+  "errPrivate": "The video is private.",
+  "errMembersOnly": "The video is for members only.",
+  "errAgeRestricted": "The video is age-restricted.",
+  "errUnavailable": "The video is unavailable.",
+  "errStorageFull": "Storage is full.",
+  "errNoConnection": "No connection.",
+  "errSomethingWrong": "Something went wrong.",
+  "ytdlpNotFound": "yt-dlp was not found. Install it from Settings, or put it on PATH.",
+  "ytdlpFailedToStart": "The bundled yt-dlp failed to start.",
+  "downloadsMoreQueued": "{count} more queued",
+  "@downloadsMoreQueued": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
+}

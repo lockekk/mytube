@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../l10n/l10n.dart';
 import '../../models/queue_item.dart';
 import '../../services/core/app_services.dart';
 import '../../services/ytdlp/ytdlp_backend.dart';
@@ -644,7 +645,7 @@ class _SeekRippleState extends State<_SeekRipple>
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '$_seconds seconds',
+                        context.l10n.secondsCount(_seconds),
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 12,
@@ -794,32 +795,32 @@ class _PictureStopped extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppTheme.radius),
-        child: const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(LucideIcons.video, size: 18, color: Colors.white),
-              SizedBox(width: 10),
+              const Icon(LucideIcons.video, size: 18, color: Colors.white),
+              const SizedBox(width: 10),
               Flexible(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Tap to show the picture',
-                      style: TextStyle(
+                      context.l10n.tapToShowPicture,
+                      style: const TextStyle(
                         color: Colors.white,
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    SizedBox(height: 2),
+                    const SizedBox(height: 2),
                     Text(
-                      'Stopped while you were away, to save battery',
+                      context.l10n.pictureStoppedAway,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: Colors.white70, fontSize: 11),
+                      style: const TextStyle(color: Colors.white70, fontSize: 11),
                     ),
                   ],
                 ),
@@ -883,7 +884,7 @@ class _QualityMenu extends StatelessWidget {
     final here = state.here;
 
     return PopupMenuButton<Object>(
-      tooltip: 'Quality',
+      tooltip: context.l10n.quality,
       onOpened: () => _check(context),
       onSelected: (value) => _pick(context, value),
       constraints: _MenuRow.menuWidth,
@@ -896,7 +897,7 @@ class _QualityMenu extends StatelessWidget {
         _QualityItem(
           services: services,
           value: _Keep.sound,
-          label: 'Audio only',
+          label: context.l10n.audioOnly,
         ),
       ],
       // The same square as the speed beside it, wide enough for "1080p"
@@ -970,8 +971,9 @@ class _QualityMenu extends StatelessWidget {
     // Nothing on it could be fetched on mobile data, so nothing is asked.
     if (!services.network.isUnmetered) return;
     final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
     unawaited(queue.checkResolutions(item.id).catchError((Object e) {
-      _say(messenger, "Couldn't check the sizes. ${briefError(e)}");
+      _say(messenger, l10n.couldNotCheckSizes(briefError(e)));
       return const <Resolution, String>{};
     }));
   }
@@ -1008,8 +1010,9 @@ class _QualityMenu extends StatelessWidget {
     // Taken now: the pane can be rebuilt away, by a turn to fullscreen,
     // long before the download has an answer.
     final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
     final label = resolution.label;
-    _say(messenger, 'Getting $label. It takes over once it has downloaded.');
+    _say(messenger, l10n.gettingQuality(label));
     try {
       await services.queue.switchResolution(item.id, resolution);
     } on YtdlpCancelled {
@@ -1020,8 +1023,8 @@ class _QualityMenu extends StatelessWidget {
       _say(
           messenger,
           e.message.toLowerCase().contains('requested format is not available')
-              ? 'YouTube no longer has $label for this video.'
-              : "Couldn't get $label. ${briefError(e)}");
+              ? l10n.qualityGone(label)
+              : l10n.couldNotGetQuality(label, briefError(e)));
     }
   }
 }
@@ -1084,7 +1087,7 @@ class _QualityState {
   /// needs an entry, or sound only would be a door with no way back but
   /// a download.
   String? get here => hasPicture && band == null
-      ? (lines == null ? 'Video' : '${lines}p')
+      ? (lines == null ? L10n.current.modeVideo : '${lines}p')
       : null;
 
   bool checks(Object value) => switch (value) {
@@ -1250,7 +1253,7 @@ class _SpeedMenu extends StatelessWidget {
     final player = services.player;
     final rate = player.rate;
     return PopupMenuButton<double>(
-      tooltip: 'Playback speed',
+      tooltip: context.l10n.playbackSpeed,
       onSelected: player.setRate,
       // The quality menu's rows, so the two menus side by side match.
       constraints: _MenuRow.menuWidth,
@@ -1262,7 +1265,7 @@ class _SpeedMenu extends StatelessWidget {
             height: _MenuRow.height,
             padding: EdgeInsets.zero,
             child: _MenuRow(
-              label: value == 1.0 ? 'Normal' : _rateLabel(value),
+              label: value == 1.0 ? context.l10n.speedNormal : _rateLabel(value),
               checked: value == rate,
             ),
           ),
@@ -1334,7 +1337,7 @@ class _CenterTransport extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
-            tooltip: 'Previous',
+            tooltip: context.l10n.previous,
             style: side,
             onPressed: player.hasPrevious ? player.skipToPrevious : null,
             icon: const Icon(Icons.skip_previous_rounded, size: 30),
@@ -1348,7 +1351,7 @@ class _CenterTransport extends StatelessWidget {
           ),
           const SizedBox(width: 16),
           IconButton(
-            tooltip: player.playing ? 'Pause' : 'Play',
+            tooltip: player.playing ? context.l10n.pause : context.l10n.play,
             style: _round(68),
             onPressed: player.togglePlayPause,
             icon: Icon(
@@ -1365,7 +1368,7 @@ class _CenterTransport extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           IconButton(
-            tooltip: 'Next',
+            tooltip: context.l10n.next,
             style: side,
             onPressed: player.hasNext ? player.skipToNext : null,
             icon: const Icon(Icons.skip_next_rounded, size: 30),
@@ -1411,7 +1414,9 @@ class _SeekButtonState extends State<_SeekButton> {
     return ListenableBuilder(
       listenable: _burst,
       builder: (context, _) => IconButton(
-        tooltip: widget.forward ? 'Forward ${step}s' : 'Back ${step}s',
+        tooltip: widget.forward
+            ? context.l10n.forwardSeconds(step)
+            : context.l10n.backSeconds(step),
         style: widget.style,
         onPressed: () => unawaited(
           widget.services.player.skip(_burst.tap(forward: widget.forward)),
@@ -1553,7 +1558,9 @@ class _BottomBarState extends State<_BottomBar> {
               ),
               const Spacer(),
               IconButton(
-                tooltip: fullscreen ? 'Leave fullscreen' : 'Fullscreen',
+                tooltip: fullscreen
+                    ? context.l10n.leaveFullscreen
+                    : context.l10n.fullscreen,
                 color: Colors.white,
                 onPressed: widget.onToggleFullscreen,
                 icon: Icon(

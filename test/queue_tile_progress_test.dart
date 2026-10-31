@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mytube/l10n/l10n.dart';
 import 'package:mytube/models/queue_item.dart';
 import 'package:mytube/ui/home/queue_tile.dart';
 
@@ -38,6 +39,7 @@ Future<void> _pump(
   bool canStream = false,
 }) =>
     tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       home: Scaffold(
         body: ReorderableListView(
           onReorderItem: (_, _) {},

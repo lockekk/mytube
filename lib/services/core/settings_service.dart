@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../l10n/l10n.dart';
 import '../../models/queue_item.dart';
 import '../ytdlp/ytdlp_backend.dart';
 import 'network_policy.dart';
@@ -18,17 +19,22 @@ import 'network_policy.dart';
 /// One of these is kept per [DownloadNetwork]: the right answer on Wi-Fi
 /// and the right answer on a monthly allowance are rarely the same one.
 enum DownloadChoice {
-  best(label: 'Best', quality: DownloadQuality.best),
-  p720(label: '720p', quality: DownloadQuality.small),
-  p360(label: '360p', quality: DownloadQuality.smallest),
+  best(quality: DownloadQuality.best),
+  p720(quality: DownloadQuality.small),
+  p360(quality: DownloadQuality.smallest),
 
   /// No picture at all, so no quality to pick for one.
-  audioOnly(label: 'Audio only', quality: null);
+  audioOnly(quality: null);
 
-  const DownloadChoice({required this.label, required this.quality});
+  const DownloadChoice({required this.quality});
 
   /// Short name for a segmented button.
-  final String label;
+  String get label => switch (this) {
+        best => L10n.current.downloadBest,
+        p720 => '720p',
+        p360 => '360p',
+        audioOnly => L10n.current.audioOnly,
+      };
 
   /// The picture quality this implies, or null when there is no picture.
   final DownloadQuality? quality;
@@ -94,6 +100,7 @@ class SettingsService extends ChangeNotifier {
   static const _kAutoPlayNext = 'autoPlayNext';
   static const _kAutoUpdateYtdlp = 'autoUpdateYtdlp';
   static const _kThemeMode = 'themeMode';
+  static const _kLanguage = 'language';
   static const _kDarkOnSleepTimer = 'darkOnSleepTimer';
   static const _kStreamWhileDownloading = 'streamWhileDownloading';
   static const _kAutoPlayOnAdd = 'autoPlayOnAdd';
@@ -121,6 +128,7 @@ class SettingsService extends ChangeNotifier {
   bool _autoPlayNext = true;
   bool _autoUpdateYtdlp = true;
   ThemeMode _themeMode = ThemeMode.system;
+  AppLanguage _language = AppLanguage.system;
   bool _darkOnSleepTimer = true;
   StreamPolicy _streamWhileDownloading = StreamPolicy.wifiOnly;
   bool _autoPlayOnAdd = true;
@@ -209,6 +217,9 @@ class SettingsService extends ChangeNotifier {
   /// that ignores it is the odd one out. Either theme can still be
   /// pinned here for the app alone.
   ThemeMode get themeMode => _themeMode;
+
+  /// The app's language: the phone's by default, or one picked here.
+  AppLanguage get language => _language;
 
   /// Drop into the dark theme when a sleep timer starts.
   ///
@@ -331,6 +342,8 @@ class SettingsService extends ChangeNotifier {
       (m) => m.name == prefs.getString(_kThemeMode),
       orElse: () => ThemeMode.system,
     );
+    _language = AppLanguage.fromName(prefs.getString(_kLanguage));
+    L10n.language = _language;
     notifyListeners();
   }
 
@@ -474,6 +487,14 @@ class SettingsService extends ChangeNotifier {
     _themeMode = mode;
     notifyListeners();
     await _prefs?.setString(_kThemeMode, mode.name);
+  }
+
+  Future<void> setLanguage(AppLanguage language) async {
+    if (_language == language) return;
+    _language = language;
+    L10n.language = language;
+    notifyListeners();
+    await _prefs?.setString(_kLanguage, language.name);
   }
 
   /// Hands an axis back to the video, which is what the divider's

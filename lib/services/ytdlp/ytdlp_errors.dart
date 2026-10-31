@@ -1,3 +1,4 @@
+import '../../l10n/l10n.dart';
 import 'ytdlp_backend.dart';
 
 /// A failure in one short sentence, for a snackbar or a queue row.
@@ -8,8 +9,9 @@ import 'ytdlp_backend.dart';
 String briefError(Object error) {
   final text = (error is YtdlpException ? error.message : '$error').trim();
   final lower = text.toLowerCase();
+  final l10n = L10n.current;
   for (final (needles, brief) in _known) {
-    if (needles.any(lower.contains)) return brief;
+    if (needles.any(lower.contains)) return brief(l10n);
   }
   // Anything else: the first sentence of the first line, without
   // "ERROR: [youtube] abc123:" in front of it or a link inside it.
@@ -25,7 +27,7 @@ String briefError(Object error) {
   final stop = line.indexOf('. ');
   if (stop > 0) line = line.substring(0, stop);
   line = line.replaceFirst(RegExp(r'[.:;,\s]+$'), '');
-  if (line.isEmpty) return 'Something went wrong.';
+  if (line.isEmpty) return l10n.errSomethingWrong;
   if (line.length > 80) line = '${line.substring(0, 79).trimRight()}…';
   return '${line[0].toUpperCase()}${line.substring(1)}.';
 }
@@ -33,16 +35,16 @@ String briefError(Object error) {
 /// What yt-dlp says, and what that means. First match wins, so a
 /// refusal that arrives as "unable to download webpage" is named for the
 /// refusal rather than taken for a dropped connection.
-const _known = <(List<String>, String)>[
-  (['not a bot', 'sign in to confirm'], "YouTube's bot check stopped it."),
-  (['http error 429', 'too many requests'], 'Too many requests. Try later.'),
-  (['http error 403'], 'The site refused it.'),
-  (['private video'], 'The video is private.'),
-  (['members-only', 'join this channel'], 'The video is for members only.'),
-  (['confirm your age', 'age-restricted'], 'The video is age-restricted.'),
+final _known = <(List<String>, String Function(AppLocalizations))>[
+  (['not a bot', 'sign in to confirm'], (l) => l.errBotCheck),
+  (['http error 429', 'too many requests'], (l) => l.errTooManyRequests),
+  (['http error 403'], (l) => l.errRefused),
+  (['private video'], (l) => l.errPrivate),
+  (['members-only', 'join this channel'], (l) => l.errMembersOnly),
+  (['confirm your age', 'age-restricted'], (l) => l.errAgeRestricted),
   (['video unavailable', 'not available in your country'],
-      'The video is unavailable.'),
-  (['no space left'], 'Storage is full.'),
+      (l) => l.errUnavailable),
+  (['no space left'], (l) => l.errStorageFull),
   ([
     'timed out',
     'failed to resolve',
@@ -52,5 +54,5 @@ const _known = <(List<String>, String)>[
     'connection refused',
     'connection reset',
     'unable to download webpage',
-  ], 'No connection.'),
+  ], (l) => l.errNoConnection),
 ];

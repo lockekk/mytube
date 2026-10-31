@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../l10n/l10n.dart';
 import '../../models/queue_item.dart';
 import '../../services/queue/retry_policy.dart';
 import '../../services/share/youtube_app.dart';
@@ -141,7 +142,7 @@ class QueueTile extends StatelessWidget {
               if (item.state == ItemState.failed)
                 IconButton(
                   onPressed: onRetry,
-                  tooltip: 'Retry',
+                  tooltip: context.l10n.retry,
                   visualDensity: VisualDensity.compact,
                   icon: Icon(
                     LucideIcons.rotateCcw,
@@ -303,6 +304,7 @@ class _Subtitle extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final style = theme.textTheme.bodySmall;
+    final l10n = context.l10n;
 
     switch (item.state) {
       case ItemState.failed:
@@ -311,7 +313,7 @@ class _Subtitle extends StatelessWidget {
         // people updating for no reason.
         return Text(
           // The whole of it is under Details.
-          briefError(item.error ?? 'Download failed'),
+          briefError(item.error ?? l10n.downloadFailed),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           style: style?.copyWith(color: scheme.error),
@@ -321,12 +323,12 @@ class _Subtitle extends StatelessWidget {
         // count matters: "1 of 3" is a process, an unqualified
         // "Retrying…" could be a loop.
         return Text(
-          'Retrying… (${item.retries} of ${RetryPolicy.maxRetries})',
+          l10n.retryingCount(item.retries, RetryPolicy.maxRetries),
           style: style?.copyWith(color: scheme.tertiary),
         );
       case ItemState.downloading:
         return Text(
-          _downloadingDetail(item, isStreaming),
+          _downloadingDetail(l10n, item, isStreaming),
           style: style?.copyWith(color: scheme.primary),
         );
       case ItemState.queued:
@@ -335,7 +337,7 @@ class _Subtitle extends StatelessWidget {
         // above it.
         if (isStreaming) {
           return Text(
-            'Streaming',
+            l10n.statusStreaming,
             style: style?.copyWith(color: scheme.primary),
           );
         }
@@ -343,14 +345,14 @@ class _Subtitle extends StatelessWidget {
           // A queued row that can be streamed is not really waiting —
           // it is playable now, and saying so is what makes the feature
           // discoverable at all.
-          item.canPreview ? 'Queued · tap to start now' : 'Queued',
+          item.canPreview ? l10n.statusQueuedTapToStart : l10n.statusQueued,
           style: style?.copyWith(
             color: item.canPreview ? scheme.tertiary : scheme.outline,
           ),
         );
       case ItemState.ready:
         return Text(
-          _readyDetail(item),
+          _readyDetail(l10n, item),
           style: style?.copyWith(color: scheme.onSurfaceVariant),
         );
     }
@@ -361,16 +363,20 @@ class _Subtitle extends StatelessWidget {
   /// two states — "Streaming · Starting…" left people wondering which one
   /// was true — and the line under the title already shows how far the
   /// file behind a stream has got.
-  static String _downloadingDetail(QueueItem item, bool isStreaming) {
-    if (isStreaming) return 'Streaming';
+  static String _downloadingDetail(
+    AppLocalizations l10n,
+    QueueItem item,
+    bool isStreaming,
+  ) {
+    if (isStreaming) return l10n.statusStreaming;
     return item.progress > 0
-        ? 'Downloading ${(item.progress * 100).toStringAsFixed(0)}%'
-        : 'Downloading…';
+        ? l10n.statusDownloadingPercent((item.progress * 100).round())
+        : l10n.statusDownloading;
   }
 
-  static String _readyDetail(QueueItem item) {
+  static String _readyDetail(AppLocalizations l10n, QueueItem item) {
     final parts = <String>[
-      item.mode == PlaybackMode.audio ? 'Audio' : 'Video',
+      item.mode == PlaybackMode.audio ? l10n.modeAudio : l10n.modeVideo,
       if (item.durationSeconds != null) _duration(item.durationSeconds!),
       if (item.fileSizeBytes != null)
         StorageService.formatBytes(item.fileSizeBytes!),
@@ -410,8 +416,9 @@ class _Menu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return PopupMenuButton<_MenuAction>(
-      tooltip: 'More',
+      tooltip: l10n.more,
       icon: const Icon(Icons.more_vert, size: 18),
       onSelected: (action) {
         switch (action) {
@@ -441,11 +448,11 @@ class _Menu extends StatelessWidget {
               dense: true,
               contentPadding: EdgeInsets.zero,
               leading: const Icon(LucideIcons.play, size: 16),
-              title: const Text('Play'),
+              title: Text(l10n.play),
               // The distinction is worth drawing here, where there is
               // room for it: one plays the file, the other starts a
               // stream while the file is still on its way.
-              subtitle: item.isPlayable ? null : const Text('Streams now'),
+              subtitle: item.isPlayable ? null : Text(l10n.streamsNow),
             ),
           ),
         // The transport's own button only reaches whatever is playing;
@@ -463,14 +470,14 @@ class _Menu extends StatelessWidget {
               size: 16,
             ),
             title: Text(
-              item.mode == PlaybackMode.video ? 'Listen only' : 'Play as video',
+              item.mode == PlaybackMode.video ? l10n.listenOnly : l10n.playAsVideo,
             ),
             subtitle: item.needsRefetchFor(item.mode == PlaybackMode.video
                     ? PlaybackMode.audio
                     : PlaybackMode.video)
                 // The video stream was never fetched for an audio-only
                 // file, so going back means downloading it again.
-                ? const Text('Downloads again')
+                ? Text(l10n.downloadsAgain)
                 : null,
           ),
         ),
@@ -478,37 +485,37 @@ class _Menu extends StatelessWidget {
         // than to whatever was pasted in — the tracking cruft a share
         // carries is stripped on the way in, and a link that named a
         // playlist is resolved to the one video actually fetched.
-        const PopupMenuItem(
+        PopupMenuItem(
           value: _MenuAction.copyLink,
           child: ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: Icon(LucideIcons.link, size: 16),
-            title: Text('Copy link'),
+            leading: const Icon(LucideIcons.link, size: 16),
+            title: Text(l10n.copyLink),
           ),
         ),
         // Where this one is a YouTube video: the same video in the
         // YouTube app, from where it has got to here.
         if (item.youtubeResumeUrl != null)
-          const PopupMenuItem(
+          PopupMenuItem(
             value: _MenuAction.youtube,
             child: ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              leading: Icon(LucideIcons.externalLink, size: 16),
-              title: Text('YouTube'),
+              leading: const Icon(LucideIcons.externalLink, size: 16),
+              title: Text(l10n.openInYoutube),
             ),
           ),
         // Retry lives on the row itself; the menu keeps the full error,
         // which the one line under the title can only hint at.
         if (item.state == ItemState.failed)
-          const PopupMenuItem(
+          PopupMenuItem(
             value: _MenuAction.details,
             child: ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              leading: Icon(LucideIcons.alertCircle, size: 16),
-              title: Text('Show error'),
+              leading: const Icon(LucideIcons.alertCircle, size: 16),
+              title: Text(l10n.showError),
             ),
           ),
         // Below the error, above remove: it is the heavier answer to a
@@ -517,22 +524,22 @@ class _Menu extends StatelessWidget {
         // came down wrong — and the only one of these that deletes
         // something, so it sits with the other destructive entry.
         if (item.canRestart)
-          const PopupMenuItem(
+          PopupMenuItem(
             value: _MenuAction.restart,
             child: ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              leading: Icon(LucideIcons.refreshCw, size: 16),
-              title: Text('Restart'),
+              leading: const Icon(LucideIcons.refreshCw, size: 16),
+              title: Text(l10n.restart),
             ),
           ),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: _MenuAction.remove,
           child: ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: Icon(LucideIcons.trash2, size: 16),
-            title: Text('Remove'),
+            leading: const Icon(LucideIcons.trash2, size: 16),
+            title: Text(l10n.remove),
           ),
         ),
       ],
@@ -547,10 +554,11 @@ class _Menu extends StatelessWidget {
 /// invisible until the user pastes somewhere and finds out.
 Future<void> _copyLink(BuildContext context, QueueItem item) async {
   final messenger = ScaffoldMessenger.of(context);
+  final copied = context.l10n.linkCopied;
   await Clipboard.setData(ClipboardData(text: item.shareUrl));
   messenger
     ..hideCurrentSnackBar()
-    ..showSnackBar(const SnackBar(content: Text('Link copied')));
+    ..showSnackBar(SnackBar(content: Text(copied)));
 }
 
 /// Opens the item in the YouTube app, at the point it has reached here.
@@ -561,10 +569,11 @@ Future<void> _openInYoutube(BuildContext context, QueueItem item) async {
   final url = item.youtubeResumeUrl;
   if (url == null) return;
   final messenger = ScaffoldMessenger.of(context);
+  final failed = context.l10n.couldNotOpenYoutube;
   if (await YoutubeApp.open(url)) return;
   messenger
     ..hideCurrentSnackBar()
-    ..showSnackBar(const SnackBar(content: Text('Could not open YouTube')));
+    ..showSnackBar(SnackBar(content: Text(failed)));
 }
 
 /// The whole failure text, which the row can only ever show one line of.
@@ -572,17 +581,17 @@ void _showError(BuildContext context, QueueItem item) {
   showDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('Download failed'),
+      title: Text(context.l10n.downloadFailed),
       content: SingleChildScrollView(
         child: SelectableText(
-          item.error ?? 'No detail was reported.',
+          item.error ?? context.l10n.noErrorDetail,
           style: const TextStyle(fontSize: 12, height: 1.4),
         ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
+          child: Text(context.l10n.close),
         ),
       ],
     ),

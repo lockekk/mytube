@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../l10n/l10n.dart';
 import '../../services/core/app_services.dart';
 import '../../services/share/queue_code.dart';
 import '../theme/app_theme.dart';
@@ -96,12 +97,13 @@ class _QueueQrDialogState extends State<QueueQrDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
 
     return AlertDialog(
-      title: const Text('Send the queue to your phone'),
+      title: Text(l10n.sendQueueToPhone),
       contentPadding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
       content: _codes.isEmpty
-          ? const Text('There is nothing in the queue to send.')
+          ? Text(l10n.nothingToSend)
           : CallbackShortcuts(
               bindings: {
                 const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
@@ -116,8 +118,7 @@ class _QueueQrDialogState extends State<QueueQrDialog> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Open MyTube on your phone, tap the scan button, and '
-                      'point it at this.',
+                      l10n.qrInstructions,
                       style: theme.textTheme.bodySmall
                           ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                     ),
@@ -132,10 +133,8 @@ class _QueueQrDialogState extends State<QueueQrDialog> {
                       ),
                     Text(
                       _codes.length > 1
-                          ? 'Videos $_range of ${widget.urls.length} — show '
-                              'every code, in any order.'
-                          : '${widget.urls.length} '
-                              '${widget.urls.length == 1 ? 'video' : 'videos'}',
+                          ? l10n.qrRange(_range, widget.urls.length)
+                          : l10n.videoCount(widget.urls.length),
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodySmall
                           ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
@@ -143,8 +142,7 @@ class _QueueQrDialogState extends State<QueueQrDialog> {
                     if (_dropped > 0) ...[
                       const SizedBox(height: 8),
                       Text(
-                        '$_dropped could not be sent: the link is too long to '
-                        'fit in a code.',
+                        l10n.qrDropped(_dropped),
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodySmall
                             ?.copyWith(color: theme.colorScheme.error),
@@ -157,7 +155,7 @@ class _QueueQrDialogState extends State<QueueQrDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Done'),
+          child: Text(l10n.done),
         ),
       ],
     );
@@ -230,7 +228,7 @@ class _Pager extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         IconButton(
-          tooltip: 'Previous code',
+          tooltip: context.l10n.previousCode,
           // Deliberately not wrapping round: the phone is being shown
           // these in order, and jumping from the last back to the first
           // reads as a glitch rather than a step.
@@ -240,12 +238,12 @@ class _Pager extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Text(
-            'Code ${index + 1} of $total',
+            context.l10n.codeOf(index + 1, total),
             style: Theme.of(context).textTheme.labelLarge,
           ),
         ),
         IconButton(
-          tooltip: 'Next code',
+          tooltip: context.l10n.nextCode,
           onPressed: index == total - 1 ? null : () => onStep(1),
           icon: const Icon(LucideIcons.chevronRight, size: 20),
         ),

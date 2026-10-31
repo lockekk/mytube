@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 
+import '../../l10n/l10n.dart';
 import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
 import 'player_service.dart';
@@ -162,7 +163,9 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
                   : Duration(seconds: item.durationSeconds!),
               // Shown as the notification subtitle; tells the user at a
               // glance whether this entry kept its video.
-              artist: item.mode == PlaybackMode.audio ? 'Audio' : 'Video',
+              artist: item.mode == PlaybackMode.audio
+                  ? L10n.current.modeAudio
+                  : L10n.current.modeVideo,
             ));
     }
 

@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../l10n/l10n.dart';
 import '../../services/core/app_services.dart';
 import '../../services/core/debug_logger.dart';
 import '../../services/core/network_policy.dart';
@@ -71,35 +72,49 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  Future<void> _updateYtdlp() => _runBusy(() async => _services.ytdlp.update());
+  /// Says what is installed now rather than passing on the backend's own
+  /// line, which comes from yt-dlp's updater in English.
+  Future<void> _updateYtdlp() {
+    final l10n = context.l10n;
+    return _runBusy(() async {
+      await _services.ytdlp.update();
+      final status = _services.ytdlp.value;
+      final installed = status.installed;
+      if (!status.available) return status.problem ?? l10n.ytdlpUnavailable;
+      return installed == null
+          ? l10n.ytdlpUpToDate
+          : l10n.ytdlpInstalledVersion(installed);
+    });
+  }
 
   /// Explicit "check now": bypasses the once-a-day release throttle.
-  Future<void> _checkYtdlp() => _runBusy(() async {
-        await _services.ytdlp.refresh(force: true);
-        final status = _services.ytdlp.value;
-        if (!status.available) return status.problem ?? 'yt-dlp is unavailable.';
-        return status.needsUpdate
-            ? 'Update available: ${status.latest}.'
-            : 'yt-dlp is up to date.';
-      });
+  Future<void> _checkYtdlp() {
+    final l10n = context.l10n;
+    return _runBusy(() async {
+      await _services.ytdlp.refresh(force: true);
+      final status = _services.ytdlp.value;
+      if (!status.available) return status.problem ?? l10n.ytdlpUnavailable;
+      return status.needsUpdate
+          ? l10n.ytdlpUpdateAvailable('${status.latest}')
+          : l10n.ytdlpUpToDate;
+    });
+  }
 
   Future<void> _clearAll() async {
+    final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete everything?'),
-        content: const Text(
-          'Every downloaded file is removed and the queue is emptied. '
-          'This cannot be undone.',
-        ),
+        title: Text(l10n.deleteEverythingTitle),
+        content: Text(l10n.deleteEverythingBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(l10n.delete),
           ),
         ],
       ),
@@ -114,15 +129,18 @@ class _SettingsPageState extends State<SettingsPage> {
       await _services.queue.cancelCurrent();
       final freed = await StorageService.instance.deleteAllMedia();
       await _services.queue.clearAll();
-      return 'Freed ${StorageService.formatBytes(freed)}.';
+      return l10n.freedBytes(StorageService.formatBytes(freed));
     });
   }
 
   /// What the row says without being opened.
-  static String _blockedSummary(SettingsService settings) {
+  static String _blockedSummary(
+    AppLocalizations l10n,
+    SettingsService settings,
+  ) {
     final blocked = settings.audioDevicesBlocked;
-    if (blocked.isEmpty) return 'None blocked';
-    return 'Not allowed to start playback: ${blocked.join(', ')}';
+    if (blocked.isEmpty) return l10n.noneBlocked;
+    return l10n.blockedDevices(blocked.join(', '));
   }
 
   Future<void> _pickBlockedDevices() async {
@@ -145,22 +163,19 @@ class _SettingsPageState extends State<SettingsPage> {
             seen: settings.audioDevicesSeen,
             blocked: settings.audioDevicesBlocked,
           );
+          final l10n = context.l10n;
           return AlertDialog(
-            title: const Text('Bluetooth devices'),
+            title: Text(l10n.bluetoothDevices),
             content: SizedBox(
               width: double.maxFinite,
               child: devices.isEmpty
-                  ? Text(_emptyMessage(paired))
+                  ? Text(_emptyMessage(l10n, paired))
                   : ListView(
                       shrinkWrap: true,
                       children: [
-                        const Padding(
-                          padding: EdgeInsets.fromLTRB(8, 0, 8, 8),
-                          child: Text(
-                            'A ticked device may not start playback when it '
-                            'connects. It can still control what is already '
-                            'playing.',
-                          ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                          child: Text(l10n.bluetoothExplainer),
                         ),
                         for (final device in devices)
                           CheckboxListTile(
@@ -179,7 +194,7 @@ class _SettingsPageState extends State<SettingsPage> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Done'),
+                child: Text(l10n.done),
               ),
             ],
           );
@@ -188,11 +203,11 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  static String _emptyMessage(List<PairedDevice>? paired) => paired == null
-      ? 'MyTube could not read the paired list, so it can only offer '
-          'devices it has seen. Connect the device once with MyTube '
-          'running and it will appear here.'
-      : 'No Bluetooth audio devices are paired with this phone.';
+  static String _emptyMessage(
+    AppLocalizations l10n,
+    List<PairedDevice>? paired,
+  ) =>
+      paired == null ? l10n.bluetoothListUnreadable : l10n.bluetoothNonePaired;
 
   /// The download tier for one connection.
   ///
@@ -240,10 +255,11 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final services = ServicesScope.of(context);
     final settings = services.settings;
+    final l10n = context.l10n;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Settings'),
+        title: Text(l10n.settings),
         bottom: _busy
             ? const PreferredSize(
                 preferredSize: Size.fromHeight(2),
@@ -256,7 +272,7 @@ class _SettingsPageState extends State<SettingsPage> {
         builder: (context, _) => ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
-            const _SectionHeader('Downloader'),
+            _SectionHeader(l10n.sectionDownloader),
             ValueListenableBuilder<YtdlpStatus>(
               valueListenable: services.ytdlp,
               builder: (context, status, _) => _YtdlpTile(
@@ -266,23 +282,23 @@ class _SettingsPageState extends State<SettingsPage> {
                 onCheck: _checkYtdlp,
               ),
             ),
-            const ListTile(title: Text('Download')),
+            ListTile(title: Text(l10n.download)),
             ..._downloadTier(DownloadNetwork.wifi, settings),
             if (NetworkStatus.hasCellular)
               ..._downloadTier(DownloadNetwork.cellular, settings),
             _SettingSwitch(
               value: settings.preferH264,
               onChanged: settings.setPreferH264,
-              title: 'Prefer H.264 (easier on the battery, up to 1080p)',
+              title: l10n.preferH264,
             ),
             _SettingSwitch(
               value: settings.autoUpdateYtdlp,
               onChanged: settings.setAutoUpdateYtdlp,
-              title: 'Keep yt-dlp up to date',
+              title: l10n.keepYtdlpUpdated,
             ),
 
-            const _SectionHeader('Playback'),
-            const ListTile(title: Text('Stream while downloading')),
+            _SectionHeader(l10n.sectionPlayback),
+            ListTile(title: Text(l10n.streamWhileDownloading)),
             Padding(
               padding: const EdgeInsets.fromLTRB(
                   AppTheme.gutter, 0, AppTheme.gutter, 8),
@@ -301,95 +317,122 @@ class _SettingsPageState extends State<SettingsPage> {
             _SettingSwitch(
               value: settings.autoPlayOnAdd,
               onChanged: settings.setAutoPlayOnAdd,
-              title: 'Play shared links right away',
+              title: l10n.playSharedRightAway,
             ),
             _SettingSwitch(
               value: settings.keepScreenOnForVideo,
               onChanged: settings.setKeepScreenOnForVideo,
-              title: 'Keep the screen on for video',
+              title: l10n.keepScreenOn,
             ),
             _SettingSwitch(
               value: settings.autoPlayNext,
               onChanged: settings.setAutoPlayNext,
-              title: 'Play the next item automatically',
+              title: l10n.playNextAutomatically,
             ),
             _SettingSwitch(
               value: settings.resumeLastPlayed,
               onChanged: settings.setResumeLastPlayed,
-              title: 'Remember playback position',
+              title: l10n.rememberPosition,
             ),
             _SettingSwitch(
               value: settings.normalizeLoudness,
               onChanged: settings.setNormalizeLoudness,
-              title: 'Match YouTube\u2019s volume',
+              title: l10n.matchYoutubeVolume,
             ),
 
             ListTile(
-              title: const Text('Bluetooth devices'),
-              subtitle: Text(_blockedSummary(settings)),
+              title: Text(l10n.bluetoothDevices),
+              subtitle: Text(_blockedSummary(l10n, settings)),
               trailing: const Icon(LucideIcons.chevronRight, size: 18),
               onTap: _pickBlockedDevices,
             ),
 
-            const _SectionHeader('Appearance'),
-            const ListTile(title: Text('Theme')),
+            _SectionHeader(l10n.sectionAppearance),
+            ListTile(title: Text(l10n.theme)),
             Padding(
               padding: const EdgeInsets.fromLTRB(
                   AppTheme.gutter, 0, AppTheme.gutter, 8),
               child: SegmentedButton<ThemeMode>(
                 showSelectedIcon: false,
                 style: _segmentedStyle,
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: ThemeMode.system,
-                    label: Text('System'),
-                    icon: Icon(LucideIcons.smartphone, size: 15),
+                    label: Text(l10n.followSystem),
+                    icon: const Icon(LucideIcons.smartphone, size: 15),
                   ),
                   ButtonSegment(
                     value: ThemeMode.light,
-                    label: Text('Light'),
-                    icon: Icon(LucideIcons.sun, size: 15),
+                    label: Text(l10n.themeLight),
+                    icon: const Icon(LucideIcons.sun, size: 15),
                   ),
                   ButtonSegment(
                     value: ThemeMode.dark,
-                    label: Text('Dark'),
-                    icon: Icon(LucideIcons.moon, size: 15),
+                    label: Text(l10n.themeDark),
+                    icon: const Icon(LucideIcons.moon, size: 15),
                   ),
                 ],
                 selected: {settings.themeMode},
                 onSelectionChanged: (s) => settings.setThemeMode(s.first),
               ),
             ),
+            ListTile(title: Text(l10n.language)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                  AppTheme.gutter, 0, AppTheme.gutter, 8),
+              child: SegmentedButton<AppLanguage>(
+                showSelectedIcon: false,
+                style: _segmentedStyle,
+                // Each language in its own words, so it can be found by
+                // someone who cannot read the one showing.
+                segments: [
+                  ButtonSegment(
+                    value: AppLanguage.system,
+                    label: Text(l10n.followSystem),
+                  ),
+                  const ButtonSegment(
+                    value: AppLanguage.english,
+                    label: Text('English'),
+                  ),
+                  const ButtonSegment(
+                    value: AppLanguage.chinese,
+                    label: Text('中文'),
+                  ),
+                ],
+                selected: {settings.language},
+                onSelectionChanged: (s) => settings.setLanguage(s.first),
+              ),
+            ),
             if (sleepTimerSupported)
               _SettingSwitch(
                 value: settings.darkOnSleepTimer,
                 onChanged: settings.setDarkOnSleepTimer,
-                title: 'Go dark when the sleep timer starts',
+                title: l10n.darkOnSleepTimer,
               ),
 
-            const _SectionHeader('Storage'),
+            _SectionHeader(l10n.sectionStorage),
             // One way to get the space back, and it takes everything. A
             // separate sweep for leftovers and a recalculate button asked
             // people to understand the difference; what they want is the
             // number, and a way to make it zero.
             ListTile(
               leading: const Icon(LucideIcons.hardDrive, size: 18),
-              title: const Text('Downloaded media'),
+              title: Text(l10n.downloadedMedia),
               subtitle: Text(
                 _mediaBytes == null
-                    ? 'Measuring…'
+                    ? l10n.measuring
                     : StorageService.formatBytes(_mediaBytes!),
               ),
               trailing: TextButton(
                 onPressed: _busy ? null : _clearAll,
                 child: Text(
-                  'Delete all',
+                  l10n.deleteAll,
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
             ),
 
-            const _SectionHeader('About'),
+            _SectionHeader(l10n.sectionAbout),
             const _AboutFooter(),
           ],
         ),
@@ -416,6 +459,7 @@ class _YtdlpTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
 
     final (IconData icon, Color colour) = switch (status) {
       YtdlpStatus(available: false) => (LucideIcons.alertCircle, scheme.error),
@@ -426,7 +470,7 @@ class _YtdlpTile extends StatelessWidget {
     return ListTile(
       leading: Icon(icon, size: 18, color: colour),
       title: const Text('yt-dlp'),
-      subtitle: Text(_detail()),
+      subtitle: Text(_detail(l10n)),
       trailing: busy
           ? const SizedBox(
               width: 18, height: 18,
@@ -438,28 +482,29 @@ class _YtdlpTile extends StatelessWidget {
           : (status.needsUpdate || !status.available)
               ? FilledButton(
                   onPressed: onUpdate,
-                  child: Text(status.available ? 'Update' : 'Install'),
+                  child: Text(status.available ? l10n.update : l10n.install),
                 )
-              : TextButton(onPressed: onCheck, child: const Text('Check')),
+              : TextButton(onPressed: onCheck, child: Text(l10n.check)),
     );
   }
 
-  String _detail() {
+  String _detail(AppLocalizations l10n) {
     if (!status.available) {
-      return status.problem ?? 'Not available';
+      return status.problem ?? l10n.notAvailable;
     }
-    final installed = status.installed ?? 'unknown version';
+    final installed = status.installed ?? l10n.unknownVersion;
+    final latest = status.latest;
     if (status.outdated) {
-      return '$installed — ${status.latest} is available';
+      return l10n.ytdlpOutdated(installed, '$latest');
     }
     // Never pair an unknown version with "up to date": the app has not
     // checked anything, it simply has nothing to compare.
     if (status.versionUnknown) {
-      return status.latest == null
+      return latest == null
           ? installed
-          : '$installed — ${status.latest} can be installed';
+          : l10n.ytdlpInstallable(installed, latest);
     }
-    return status.latest == null ? installed : '$installed (up to date)';
+    return latest == null ? installed : l10n.ytdlpCurrent(installed);
   }
 }
 
@@ -561,7 +606,7 @@ class _AboutFooterState extends State<_AboutFooter> {
     );
     if (!opened && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open the browser.')),
+        SnackBar(content: Text(context.l10n.couldNotOpenBrowser)),
       );
     }
   }
@@ -577,18 +622,20 @@ class _AboutFooterState extends State<_AboutFooter> {
           // Dash until it arrives, rather than a blank that reads as a
           // missing value: the lookup is a platform call and takes a
           // frame or two.
-          subtitle: Text(_version == null ? '—' : 'Version $_version'),
+          subtitle: Text(
+            _version == null ? '—' : context.l10n.versionLabel(_version!),
+          ),
         ),
         ListTile(
           leading: const Icon(LucideIcons.codeXml, size: 18),
-          title: const Text('Source code'),
+          title: Text(context.l10n.sourceCode),
           subtitle: const Text(_repo),
           trailing: const Icon(LucideIcons.externalLink, size: 16),
           onTap: () => _open(_repo),
         ),
         ListTile(
           leading: const Icon(LucideIcons.coffee, size: 18),
-          title: const Text('Support MyTube'),
+          title: Text(context.l10n.supportMyTube),
           subtitle: const Text('ko-fi.com/lockekk'),
           trailing: const Icon(LucideIcons.externalLink, size: 16),
           onTap: () => _open(_support),

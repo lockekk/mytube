@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 
+import '../../l10n/l10n.dart';
 import '../../models/queue_item.dart';
 import '../playback/mytube_audio_handler.dart';
 import '../playback/player_service.dart';
@@ -387,11 +388,11 @@ class AppServices {
           // the user set in Settings. Set before the auto-play below,
           // which resolves a stream for whichever mode this is.
           item.mode = defaultMode;
-          shareFeedback.value = 'Queued: ${item.title}';
+          shareFeedback.value = L10n.current.queuedTitle(item.title);
           _autoPlay(item);
         }
       case AddOutcome.duplicate:
-        shareFeedback.value = 'Already in the queue.';
+        shareFeedback.value = L10n.current.alreadyInQueue;
       case AddOutcome.playlist:
         // Nothing is queued yet — a shared playlist still has to be put
         // to the user. It waits here rather than in a callback for the
@@ -399,9 +400,9 @@ class AppServices {
         // any page exists to ask.
         pendingPlaylist.value = result.playlist;
       case AddOutcome.failed:
-        shareFeedback.value = result.message ?? 'Could not read that link.';
+        shareFeedback.value = result.message ?? L10n.current.couldNotReadLink;
       case AddOutcome.rejected:
-        shareFeedback.value = 'That share had no link in it.';
+        shareFeedback.value = L10n.current.shareHadNoLink;
     }
   }
 

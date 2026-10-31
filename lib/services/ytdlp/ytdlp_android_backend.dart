@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import '../../l10n/l10n.dart';
 import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
 import 'merged_progress.dart';
@@ -47,7 +48,7 @@ class YtdlpAndroidBackend implements YtdlpBackend {
   @override
   Future<String?> unavailableReason() async {
     if (await isAvailable()) return null;
-    return 'The bundled yt-dlp runtime failed to start.';
+    return L10n.current.ytdlpFailedToStart;
   }
 
   @override

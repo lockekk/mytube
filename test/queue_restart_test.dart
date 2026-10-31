@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mytube/l10n/l10n.dart';
 import 'package:mytube/models/queue_item.dart';
 import 'package:mytube/services/core/settings_service.dart';
 import 'package:mytube/services/queue/download_manager.dart';
@@ -331,6 +332,7 @@ void main() {
   Future<void> showMenu(WidgetTester tester, QueueItem item,
       {VoidCallback? onRestart}) async {
     await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       home: Scaffold(
         body: ReorderableListView(
           onReorderItem: (_, _) {},

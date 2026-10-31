@@ -7,6 +7,8 @@ build/
 .flutter-plugins
 .flutter-plugins-dependencies
 **/generated_plugin_registrant.dart
+# Written from lib/l10n/*.arb by `flutter pub get`.
+lib/l10n/generated/
 
 # Machine-local paths and secrets — never committed.
 android/local.properties
