@@ -32,6 +32,15 @@ class _HomePageState extends State<HomePage> {
   /// Player fills the window; the queue is hidden.
   bool _fullscreen = false;
 
+  /// The fullscreen was put on by turning the phone on its side, so
+  /// turning it upright again takes it off. One asked for with the
+  /// button is the user's to leave.
+  bool _fullscreenFromTurn = false;
+
+  /// Which way the screen stood last time, so a turn can be told apart
+  /// from everything else that changes the media query.
+  Orientation? _orientation;
+
   /// Controls ignore input, so a pocket or a sleeve cannot seek or skip.
   /// Only the unlock button stays live.
   bool _locked = false;
@@ -97,6 +106,12 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _followTurn();
+  }
+
   AppServices get _services => ServicesScope.of(context);
 
   Future<void> _checkBackend() async {
@@ -146,7 +161,41 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _toggleFullscreen() {
-    setState(() => _fullscreen = !_fullscreen);
+    setState(() {
+      _fullscreen = !_fullscreen;
+      _fullscreenFromTurn = false;
+    });
+    _applySystemUi();
+  }
+
+  /// Mobile only: turning the device on its side with something loaded
+  /// goes fullscreen, as YouTube does. Leaving fullscreen leaves the
+  /// device as it is, the player beside the queue, and only the next turn
+  /// goes fullscreen again. Turning back upright undoes a fullscreen the
+  /// turn put on.
+  ///
+  /// Not on a desktop, where a window dragged wider is no turn at all.
+  /// Not under another page either, whose system bars would vanish.
+  ///
+  /// Assigns rather than calling setState: this runs from
+  /// [didChangeDependencies], and the build it needs follows anyway.
+  void _followTurn() {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+    final orientation = MediaQuery.orientationOf(context);
+    final previous = _orientation;
+    _orientation = orientation;
+    if (previous == null || previous == orientation) return;
+
+    if (orientation == Orientation.landscape) {
+      if (_fullscreen || _services.player.current == null) return;
+      if (!(ModalRoute.isCurrentOf(context) ?? true)) return;
+      _fullscreen = true;
+      _fullscreenFromTurn = true;
+    } else {
+      if (!_fullscreenFromTurn) return;
+      _fullscreen = false;
+      _fullscreenFromTurn = false;
+    }
     _applySystemUi();
   }
 
@@ -382,6 +431,7 @@ class _HomePageState extends State<HomePage> {
             _locked = false;
           } else {
             _fullscreen = false;
+            _fullscreenFromTurn = false;
           }
         });
         _applySystemUi();
