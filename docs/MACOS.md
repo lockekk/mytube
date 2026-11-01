@@ -76,7 +76,7 @@ flutter doctor -v               # expect the macOS toolchain to be green
 Then run it:
 
 ```bash
-./run_task.sh macos
+./run_task.sh run
 ```
 
 `macos/Podfile` does not exist yet — Flutter generates it on the first

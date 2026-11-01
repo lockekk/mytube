@@ -3,8 +3,8 @@ name: release
 # Publishes a GitHub release when a version tag is pushed:
 #     git tag v0.1.0 && git push origin v0.1.0
 # Run by hand on a branch, it builds everything and publishes nothing.
-# The Mac dmg is not built here: ./run_task.sh macos-release builds it on
-# a Mac and adds it to the release this publishes.
+# The Mac dmg is not built here: it is built from the tag on a Mac and
+# added to the release this publishes (docs/RELEASING.md).
 on:
   push:
     tags: ['v*']

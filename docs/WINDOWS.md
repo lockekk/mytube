@@ -103,7 +103,7 @@ the libmpv DLLs and a `data\` folder. All of it has to ship together.
 
 `run_task.sh` is bash. It runs under Git Bash on Windows, so a `windows`
 task alongside `appimage` and `deb` is the tidy option, reusing
-`finalize`. If Git Bash turns out to be more trouble than it is worth,
+`finalize_artifact`. If Git Bash turns out to be more trouble than it is worth,
 do the build and zip inline in CI and leave the task runner alone.
 
 ## Step 3 — the ffmpeg question

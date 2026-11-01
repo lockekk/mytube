@@ -5,7 +5,7 @@ nothing else without a developer account. If you have one, build it
 yourself and install it on your own devices:
 
 ```bash
-./run_task.sh ios        # picks the connected or wireless device
+./run_task.sh ios        # then 1; picks the connected or wireless device
 ```
 
 It is signed with the team set in the Xcode project, so change

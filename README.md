@@ -140,7 +140,7 @@ coffee — entirely optional, and it changes nothing about the app.
 ```bash
 flutter pub get
 ./run_task.sh            # lists every task
-./run_task.sh linux      # run it
+./run_task.sh run        # build and run it on this desktop
 ./run_task.sh apk        # release APK
 ```
 

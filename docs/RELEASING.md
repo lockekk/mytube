@@ -94,18 +94,36 @@ is which, and the one Terminal command a Mac needs — followed by
 GitHub's generated list of changes. Edit that file to change what every
 release page says first.
 
-Then, on a Mac, add the dmg:
+Then, on a Mac, add the dmg. It is built from a clean checkout of the
+tag in `/tmp`, with a pub cache of its own, because the compilers write
+source paths into the binaries and a path under your home folder names
+you:
 
 ```bash
-./run_task.sh macos-release
+tag=v0.2.0
+git worktree add --detach /tmp/mytube-release "$tag"
+(cd /tmp/mytube-release && export PUB_CACHE=/tmp/mytube-pub-cache \
+  && flutter pub get && ./run_task.sh macos-build)
+
+# must print nothing: an app that names this machine is not uploaded
+grep -rlaF -e "$HOME" -e "$PWD" -e "$(pwd -P)" \
+  /tmp/mytube-release/build/macos/Build/Products/Release/MyTube.app
+
+# add the dmg, and its line in SHA256SUMS.txt
+dmg=MyTube_${tag#v}_macos_arm64.dmg
+cp "/tmp/mytube-release/build/outputs/$dmg" build/outputs/
+sums=$(mktemp -d)
+gh release download "$tag" --pattern SHA256SUMS.txt --dir "$sums"
+{ grep -vF "$dmg" "$sums/SHA256SUMS.txt"
+  (cd build/outputs && shasum -a 256 "$dmg"); } > "$sums/merged"
+mv "$sums/merged" "$sums/SHA256SUMS.txt"
+gh release upload "$tag" "build/outputs/$dmg" "$sums/SHA256SUMS.txt" --clobber
+git worktree remove --force /tmp/mytube-release
 ```
 
-It builds from a clean checkout of the tag in `/tmp`, with a pub cache
-of its own, because the compilers write source paths into the binaries
-and a path under your home folder names you. It refuses to upload an
-app that still carries one, then adds the dmg to the release and its
-line to `SHA256SUMS.txt`. The release page links to the dmg from the
-start, so run it as soon as the release is up.
+`macos-build` rather than `dmg`: the build runs the tag's own copy of
+`run_task.sh`, and older tags only know that name. The release page
+links to the dmg from the start, so add it as soon as the release is up.
 
 Bump the `+N` build number too. Android uses it as `versionCode`, and it
 must increase or the device will refuse the update as a downgrade.
@@ -117,7 +135,7 @@ must increase or the device will refuse the update as a downgrade.
 | `ci.yml` | push / PR to `main` | analyze and test |
 | `ci.yml` | run by hand from the Actions tab | the same, plus the APK and Linux bundle, kept as run artifacts for 7 days |
 | `release.yml` | push of a `v*` tag | the same builds, signed, attached to a GitHub release |
-| `run_task.sh macos-release` | by hand on a Mac, once the release is up | the Mac dmg, built from the tag, added to that release |
+| by hand, on a Mac | once the release is up | the Mac dmg, built from the tag, added to that release (above) |
 | `release.yml` | run by hand on a branch | the same builds, published nowhere: a dry run. Grab anything you want to inspect the same day — the run artifacts are kept for 1 day |
 
 Both build `--release` only; there is no debug build anywhere in the
