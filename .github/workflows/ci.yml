@@ -1,10 +1,8 @@
 name: ci
 
+# Started by hand only, from the Actions tab: nothing here runs on a
+# push or a pull request.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
 
 # Cancel in-flight runs on the same branch when a newer commit lands, so
@@ -40,10 +38,6 @@ jobs:
         run: flutter test
 
   android:
-    # Manual only: packaging costs far more runner minutes than the
-    # analyzer and tests, and what it guards changes rarely. Start it
-    # from the Actions tab when the packaging itself needs checking.
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     needs: analyze-and-test
     timeout-minutes: 30
@@ -87,10 +81,6 @@ jobs:
           retention-days: 7
 
   linux:
-    # Manual only: packaging costs far more runner minutes than the
-    # analyzer and tests, and what it guards changes rarely. Start it
-    # from the Actions tab when the packaging itself needs checking.
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     needs: analyze-and-test
     timeout-minutes: 30

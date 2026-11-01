@@ -144,10 +144,10 @@ flutter pub get
 ./run_task.sh apk        # release APK
 ```
 
-Artifacts land in `build/outputs/`. Pushes to `main` run the analyzer
-and tests on CI; the packaging jobs are there too, started by hand from
-the Actions tab. Pushing a `v*` tag builds and publishes everything as a
-GitHub release.
+Artifacts land in `build/outputs/`. CI never starts on its own: run
+from the Actions tab, it runs the analyzer and tests and builds the
+packages, and run on a `v*` tag, the release workflow publishes
+everything as a GitHub release.
 
 - [docs/IOS.md](docs/IOS.md) — building for your own iPhone or iPad
 - [docs/RELEASING.md](docs/RELEASING.md) — signing keys, cutting a release

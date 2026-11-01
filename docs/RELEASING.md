@@ -85,9 +85,13 @@ git commit -am "chore: release 0.2.0"
 # 3. tag and push
 git tag v0.2.0
 git push origin main --tags
+
+# 4. start the release on the tag (pushing it starts nothing)
+gh workflow run release.yml --ref v0.2.0
 ```
 
-`release.yml` then builds the Android APK and the Linux AppImage and
+Step 4 can also be done from the Actions tab: *release → Run workflow*,
+with the tag picked as the ref. `release.yml` then builds the Android APK and the Linux AppImage and
 .deb, and publishes them to a new GitHub release. Its notes open with
 [`.github/release-notes.md`](../.github/release-notes.md) — which file
 is which, and the one Terminal command a Mac needs — followed by
@@ -130,11 +134,13 @@ must increase or the device will refuse the update as a downgrade.
 
 ## What runs when
 
+Nothing runs on its own: no workflow starts on a push, a pull request
+or a tag. Each one is started by hand.
+
 | Workflow | Trigger | Does |
 | --- | --- | --- |
-| `ci.yml` | push / PR to `main` | analyze and test |
-| `ci.yml` | run by hand from the Actions tab | the same, plus the APK and Linux bundle, kept as run artifacts for 7 days |
-| `release.yml` | push of a `v*` tag | the same builds, signed, attached to a GitHub release |
+| `ci.yml` | run by hand | analyze and test, then the APK and Linux bundle, kept as run artifacts for 7 days |
+| `release.yml` | run by hand on a `v*` tag | the same builds, signed, attached to a GitHub release |
 | by hand, on a Mac | once the release is up | the Mac dmg, built from the tag, added to that release (above) |
 | `release.yml` | run by hand on a branch | the same builds, published nowhere: a dry run. Grab anything you want to inspect the same day — the run artifacts are kept for 1 day |
 

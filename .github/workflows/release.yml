@@ -1,13 +1,12 @@
 name: release
 
-# Publishes a GitHub release when a version tag is pushed:
-#     git tag v0.1.0 && git push origin v0.1.0
-# Run by hand on a branch, it builds everything and publishes nothing.
+# Started by hand only; pushing a tag does not start it. Run on a version
+# tag, it publishes a GitHub release:
+#     gh workflow run release.yml --ref v0.1.0
+# Run on a branch, it builds everything and publishes nothing.
 # The Mac dmg is not built here: it is built from the tag on a Mac and
 # added to the release this publishes (docs/RELEASING.md).
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
 
 env:
