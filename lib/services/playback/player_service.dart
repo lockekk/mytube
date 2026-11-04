@@ -315,6 +315,10 @@ class PlayerService extends ChangeNotifier {
   /// clear itself.
   void Function()? onPlaybackEnded;
 
+  /// Told in plain words what became of each item as it finished, and
+  /// whether the sleep timer had a say. Kept in the sleep log.
+  void Function(String event)? onItemEnded;
+
   /// True once a finished item is no longer offered to the outside
   /// world, until something is started.
   ///
@@ -1413,6 +1417,12 @@ class PlayerService extends ChangeNotifier {
 
     final sleepHere = stopAtItemEnd?.call() ?? false;
     final next = (autoPlayNext && !sleepHere) ? _neighbour(1) : null;
+    final outcome = sleepHere
+        ? 'stopping for the sleep timer'
+        : next == null
+            ? 'stopping, nothing next'
+            : 'next: ${next.title}';
+    onItemEnded?.call('ended: ${item?.title} -> $outcome');
     if (next == null) {
       // Nothing more will play: let the screen sleep, give the focus
       // back to whatever was playing before, and let a spent sleep timer

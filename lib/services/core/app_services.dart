@@ -8,6 +8,7 @@ import '../../l10n/l10n.dart';
 import '../../models/queue_item.dart';
 import '../playback/mytube_audio_handler.dart';
 import '../playback/player_service.dart';
+import '../playback/sleep_log.dart';
 import '../playback/sleep_timer.dart';
 import '../queue/download_keep_alive.dart';
 import '../queue/download_manager.dart';
@@ -114,12 +115,19 @@ class AppServices {
       network: NetworkStatus(),
     );
 
+    // A restart is worth a line of its own: the timer does not survive
+    // one, so it explains a timer that has gone quiet.
+    final sleepLog = await SleepLog.open();
+    sleepLog?.add('app started');
+    services.sleepTimer.onEvent = sleepLog?.add;
+
     // The sleep timer's boundary modes are resolved by the player as
     // each item ends; the player in turn tells the timer once playback
     // has actually stopped.
     player
       ..stopAtItemEnd = (() => services.sleepTimer.stopAtItemEnd)
       ..onPlaybackEnded = services.sleepTimer.onPlaybackEnded
+      ..onItemEnded = sleepLog?.add
       ..onFinishedChanged = ((finished) =>
           unawaited(settings.setLastPlayedFinished(finished)))
       ..onCurrentChanged = ((id) {
@@ -127,6 +135,7 @@ class AppServices {
         // inserted after this item, and downloads run from it outwards.
         queue.nowPlayingId = id;
         unawaited(settings.setLastPlayedId(id));
+        if (id != null) sleepLog?.add('current: ${queue.byId(id)?.title}');
         // What the quality menu will offer, asked once per video while
         // it starts; the answer is saved on the item.
         if (id != null) queue.prefetchResolutions(id);

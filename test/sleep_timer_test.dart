@@ -16,8 +16,7 @@ void main() {
     timer = SleepTimer(() async {
       levelAtFire = levels.isEmpty ? 1.0 : levels.last;
       fired++;
-    })
-      ..onFade = levels.add;
+    })..onFade = levels.add;
   });
 
   tearDown(() => timer.dispose());
@@ -105,6 +104,53 @@ void main() {
     expect(timer.mode, SleepMode.off);
     expect(timer.remaining, isNull);
     expect(fired, 0);
+  });
+
+  group('says what happened', () {
+    late List<String> events;
+
+    setUp(() {
+      events = [];
+      timer.onEvent = events.add;
+    });
+
+    test('each way of setting it', () {
+      timer.startEndOfFile();
+      timer.startEndOfQueue();
+      timer.startDuration(const Duration(minutes: 30));
+      timer.extend(const Duration(minutes: 10));
+      expect(events, [
+        'timer set: end of this item',
+        'timer set: end of the queue',
+        'timer set: 30 min',
+        'timer extended: 10 min',
+      ]);
+    });
+
+    test('a change of mind is not a cancellation', () {
+      timer.startEndOfFile();
+      timer.startEndOfQueue();
+      expect(events, isNot(contains('timer cancelled')));
+    });
+
+    test('cancelled and used up read differently', () {
+      timer.startEndOfFile();
+      timer.cancel();
+      timer.startEndOfFile();
+      timer.onPlaybackEnded();
+      expect(events, [
+        'timer set: end of this item',
+        'timer cancelled',
+        'timer set: end of this item',
+        'timer used up',
+      ]);
+    });
+
+    test('nothing to say when no timer was running', () {
+      timer.cancel();
+      timer.onPlaybackEnded();
+      expect(events, isEmpty);
+    });
   });
 
   test('a long countdown leaves the volume alone', () {

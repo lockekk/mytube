@@ -44,6 +44,11 @@ class SleepTimer extends ChangeNotifier {
   /// pushed back out of the fade.
   void Function(double level)? onFade;
 
+  /// Told in plain words whenever the timer is set, changed, called off
+  /// or used up. The app keeps these in the sleep log, because nothing
+  /// else outlives the process to say what was set last night.
+  void Function(String event)? onEvent;
+
   /// How long before a countdown runs out the sound starts to fall away.
   /// A cut from playing to nothing is exactly the kind of change
   /// that wakes someone who has only just dropped off.
@@ -91,9 +96,10 @@ class SleepTimer extends ChangeNotifier {
   }
 
   void startDuration(Duration duration) {
-    cancel();
+    _reset();
     if (duration <= Duration.zero) return;
     _mode = SleepMode.duration;
+    onEvent?.call('timer set: ${duration.inMinutes} min');
     _deadline = DateTime.now().add(duration);
     // The tick only drives the label and starts the fade. Firing is
     // decided against the deadline, so a coalesced tick cannot overshoot
@@ -135,6 +141,7 @@ class SleepTimer extends ChangeNotifier {
   /// The countdown has run out: silence, stop, and only then the volume
   /// back up, where nobody hears it come back.
   Future<void> _fire() async {
+    onEvent?.call('timer ran out');
     _clear();
     notifyListeners();
     _setLevel(0);
@@ -152,15 +159,17 @@ class SleepTimer extends ChangeNotifier {
   }
 
   void startEndOfFile() {
-    cancel();
+    _reset();
     _mode = SleepMode.endOfFile;
+    onEvent?.call('timer set: end of this item');
     onStarted?.call();
     notifyListeners();
   }
 
   void startEndOfQueue() {
-    cancel();
+    _reset();
     _mode = SleepMode.endOfQueue;
+    onEvent?.call('timer set: end of the queue');
     onStarted?.call();
     notifyListeners();
   }
@@ -172,6 +181,7 @@ class SleepTimer extends ChangeNotifier {
     final deadline = _deadline;
     if (deadline == null) return;
     _deadline = deadline.add(extra);
+    onEvent?.call('timer extended: ${extra.inMinutes} min');
     // Out of the fade, the sound comes straight back up.
     _watchFade();
     notifyListeners();
@@ -185,10 +195,18 @@ class SleepTimer extends ChangeNotifier {
   /// timer does not linger in the UI or catch the next thing played.
   void onPlaybackEnded() {
     if (_mode == SleepMode.off) return;
-    cancel();
+    onEvent?.call('timer used up');
+    _reset();
   }
 
   void cancel() {
+    if (_mode != SleepMode.off) onEvent?.call('timer cancelled');
+    _reset();
+  }
+
+  /// Back to off, without saying so: starting a new timer lands here
+  /// too, and that is a change of mind rather than a cancellation.
+  void _reset() {
     _clear();
     // A fade called off part-way does not leave the sound down.
     _setLevel(1.0);

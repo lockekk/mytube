@@ -39,7 +39,9 @@ String formatApprox(Duration d) {
 /// What the app bar shows for the running timer, or null when none is.
 ///
 /// The boundary modes have no countdown of their own, so their label
-/// comes from what is actually left to play.
+/// comes from what is actually left to play. They also say which one is
+/// set: "the time left" reads the same for both, and the difference is
+/// whether the next video starts in the night.
 String? sleepTimerLabel(SleepTimer timer, PlayerService player) {
   switch (timer.mode) {
     case SleepMode.off:
@@ -48,14 +50,15 @@ String? sleepTimerLabel(SleepTimer timer, PlayerService player) {
       final remaining = timer.remaining;
       return remaining == null ? null : formatRemaining(remaining);
     case SleepMode.endOfFile:
+      final word = L10n.current.sleepLabelFile;
       final remaining = player.currentRemaining;
-      return remaining == null
-          ? L10n.current.sleepLabelFile
-          : formatRemaining(remaining);
+      return remaining == null ? word : '$word ${formatRemaining(remaining)}';
     case SleepMode.endOfQueue:
+      final word = L10n.current.sleepLabelQueue;
       final remaining = player.queueRemaining;
-      if (remaining.total == Duration.zero) return L10n.current.sleepLabelQueue;
-      return '${formatApprox(remaining.total)}${remaining.partial ? '+' : ''}';
+      if (remaining.total == Duration.zero) return word;
+      final approx = formatApprox(remaining.total);
+      return '$word $approx${remaining.partial ? '+' : ''}';
   }
 }
 
@@ -169,6 +172,9 @@ class _SleepTimerSheet extends StatelessWidget {
                     Navigator.of(context).pop();
                   },
                 ),
+                // Apart, so a thumb in the dark cannot land on the one
+                // while meaning the other.
+                const SizedBox(height: 8),
                 _BoundaryOption(
                   icon: LucideIcons.listMusic,
                   title: l10n.endOfTheQueue,
@@ -296,22 +302,27 @@ class _BoundaryOption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      enabled: enabled,
-      leading: Icon(icon, size: 18, color: selected ? scheme.primary : null),
-      title: Text(
-        title,
-        style: TextStyle(
-          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-          color: selected ? scheme.primary : null,
+    return Material(
+      color: scheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+        enabled: enabled,
+        leading: Icon(icon, size: 18, color: selected ? scheme.primary : null),
+        title: Text(
+          title,
+          style: TextStyle(
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? scheme.primary : null,
+          ),
         ),
+        subtitle: Text(detail),
+        trailing: selected
+            ? Icon(LucideIcons.check, size: 18, color: scheme.primary)
+            : null,
+        onTap: enabled ? onTap : null,
       ),
-      subtitle: Text(detail),
-      trailing: selected
-          ? Icon(LucideIcons.check, size: 18, color: scheme.primary)
-          : null,
-      onTap: enabled ? onTap : null,
     );
   }
 }

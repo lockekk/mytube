@@ -213,13 +213,13 @@
       }
     }
   },
-  "sleepLabelFile": "File",
+  "sleepLabelFile": "Item",
   "sleepLabelQueue": "Queue",
   "afterAWhile": "After a while",
   "holdToChange": "· hold to change",
   "atAStoppingPoint": "At a stopping point",
-  "endOfThisItem": "End of this item",
-  "endOfTheQueue": "End of the queue",
+  "endOfThisItem": "Stop after this one",
+  "endOfTheQueue": "Stop after the whole queue",
   "cancelTimer": "Cancel timer",
   "sleepStatusOff": "Playback fades out and stops when the timer runs out.",
   "sleepStatusCounting": "Counting down.",
