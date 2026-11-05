@@ -12,6 +12,7 @@ import '../../services/core/app_services.dart';
 import '../../services/ytdlp/ytdlp_backend.dart';
 import '../../services/ytdlp/ytdlp_errors.dart';
 import '../theme/app_theme.dart';
+import 'scrub_strip.dart';
 import 'seek_burst.dart';
 import 'sleep_timer_sheet.dart';
 
@@ -52,6 +53,11 @@ class _PlayerPaneState extends State<PlayerPane> {
 
   bool _controlsVisible = true;
   Timer? _hideTimer;
+
+  /// The scrubber, for a drag that starts on the line left behind when
+  /// the controls are away: one thumb and one time readout, whichever
+  /// the finger came down on.
+  final _bottomBar = GlobalKey<_BottomBarState>();
 
   /// The transitions worth reacting to. The player notifies on every
   /// position tick, several times a second, so the handler compares
@@ -302,6 +308,34 @@ class _PlayerPaneState extends State<PlayerPane> {
                             ),
                           ),
                         ),
+                      // The line above only paints, so this is what
+                      // answers a finger on it. Under the controls, not
+                      // in them: they take no touches while they are
+                      // away, and once they are up the scrubber lies
+                      // over this and has the same strip to itself. It
+                      // has to stay mounted through that, or showing
+                      // them would end the drag that asked for them, and
+                      // through a change of item too: a recogniser taken
+                      // away mid-drag never reports the release, and the
+                      // thumb would stay wherever it was left.
+                      if (!widget.fullscreen)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          top: band.bottom - _BottomBarState._barHeight,
+                          height: _BottomBarState._barHeight,
+                          child: ScrubStrip(
+                            onDrag: (fraction) {
+                              if (player.duration <= Duration.zero) return;
+                              _hold();
+                              _bottomBar.currentState?._dragTo(fraction);
+                            },
+                            onRelease: () {
+                              _bottomBar.currentState?._release();
+                              _scheduleHide();
+                            },
+                          ),
+                        ),
                       Positioned.fromRect(
                         rect: band,
                         child: IgnorePointer(
@@ -329,6 +363,7 @@ class _PlayerPaneState extends State<PlayerPane> {
                                 top: band.top <= 0,
                                 bottom: band.bottom >= pane.height,
                                 child: _PlayerControls(
+                                  bottomBar: _bottomBar,
                                   services: services,
                                   fullscreen: widget.fullscreen,
                                   onToggleFullscreen:
@@ -686,11 +721,13 @@ class _BandClipper extends CustomClipper<Path> {
 /// Everything drawn over the picture while the controls are up.
 class _PlayerControls extends StatelessWidget {
   const _PlayerControls({
+    required this.bottomBar,
     required this.services,
     required this.fullscreen,
     required this.onToggleFullscreen,
   });
 
+  final Key bottomBar;
   final AppServices services;
   final bool fullscreen;
   final VoidCallback onToggleFullscreen;
@@ -766,6 +803,7 @@ class _PlayerControls extends StatelessWidget {
           right: 0,
           bottom: 0,
           child: _BottomBar(
+            key: bottomBar,
             services: services,
             fullscreen: fullscreen,
             onToggleFullscreen: onToggleFullscreen,
@@ -1480,6 +1518,7 @@ class _SeekGlyph extends StatelessWidget {
 /// the picture.
 class _BottomBar extends StatefulWidget {
   const _BottomBar({
+    super.key,
     required this.services,
     required this.fullscreen,
     required this.onToggleFullscreen,
