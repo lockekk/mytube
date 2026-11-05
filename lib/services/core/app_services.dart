@@ -190,8 +190,8 @@ class AppServices {
     await services._startAudioService();
 
     // Before the queue loads: a download it resumes is work like any
-    // other, and the app is on screen now, the only time Android and iOS
-    // let it keep running off screen.
+    // other, and the app is on screen now, which is when Android allows
+    // the service to start.
     if (DownloadKeepAlive.supported) {
       services._keepAlive = DownloadKeepAlive(queue)..start();
     }

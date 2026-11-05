@@ -13,23 +13,16 @@ import 'download_manager.dart';
 @immutable
 class DownloadNotice {
   const DownloadNotice({
-    required this.id,
     required this.title,
     required this.text,
     this.progress,
-    this.queued = 0,
   });
 
-  /// The item it is about. iOS counts items done by it changing.
-  final String id;
   final String title;
   final String text;
 
   /// 0..1, or null for a bar that only says "working".
   final double? progress;
-
-  /// How many more are waiting behind it.
-  final int queued;
 
   /// What to show for [items], or null when there is nothing to fetch.
   ///
@@ -68,27 +61,23 @@ class DownloadNotice {
     };
     final others = busy.length - 1;
     return DownloadNotice(
-      id: current.id,
       title: current.hasTitle ? current.title : 'MyTube',
       text: others > 0 ? '$status · ${l10n.downloadsMoreQueued(others)}' : status,
       // Whole percents: the notification cannot show finer, and an
       // update that changes nothing visible is still an update.
       progress: downloading && current.progress > 0 ? percent / 100 : null,
-      queued: others,
     );
   }
 
   @override
   bool operator ==(Object other) =>
       other is DownloadNotice &&
-      other.id == id &&
       other.title == title &&
       other.text == text &&
-      other.progress == progress &&
-      other.queued == queued;
+      other.progress == progress;
 
   @override
-  int get hashCode => Object.hash(id, title, text, progress, queued);
+  int get hashCode => Object.hash(title, text, progress);
 }
 
 /// Keeps a download going with the screen off.
@@ -97,9 +86,10 @@ class DownloadNotice {
 /// lets the CPU sleep on a pause. A link shared in and left to download
 /// with nothing playing stopped as soon as the screen went dark. While
 /// the queue is busy this keeps the app running and shows what is being
-/// fetched: on Android a foreground service (android/.../
-/// DownloadService.kt), on iOS 26 and later a continued processing task
-/// (ios/Runner/DownloadTaskPlugin.swift).
+/// fetched, through a foreground service (android/.../DownloadService.kt).
+///
+/// iOS gets no such cover, only the usual background grace of about thirty
+/// seconds and nothing on screen (ios/Runner/DownloadTaskPlugin.swift).
 class DownloadKeepAlive {
   DownloadKeepAlive(
     this._queue, {
@@ -242,11 +232,9 @@ class DownloadKeepAlive {
         return;
       }
       final started = await _call('show', {
-        'id': notice.id,
         'title': notice.title,
         'text': notice.text,
         'progress': notice.progress,
-        'queued': notice.queued,
       });
       if (started == false && !_toldRefused) {
         _toldRefused = true;
