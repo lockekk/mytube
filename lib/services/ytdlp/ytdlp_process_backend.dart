@@ -71,7 +71,9 @@ class YtdlpProcessBackend implements YtdlpBackend {
 
     Future<void> run() async {
       final tools = DesktopTools.instance;
-      await tools.resolve();
+      // A download merges with ffmpeg, so it waits for one still being
+      // fetched rather than settle for the pre-merged stream.
+      await tools.resolve(withFfmpeg: true);
       final bin = tools.ytdlpPath;
       if (bin == null) {
         throw const YtdlpException('yt-dlp not found on this system');

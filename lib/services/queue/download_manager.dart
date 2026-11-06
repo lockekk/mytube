@@ -1343,7 +1343,7 @@ class DownloadManager extends ChangeNotifier {
       // so it is desktop-only and only once the download has landed.
       final path = item.filePath;
       if (path != null) {
-        await DesktopTools.instance.resolve();
+        await DesktopTools.instance.resolve(withFfmpeg: true);
         gain = await Loudness.measureFile(
             path, DesktopTools.instance.ffmpegPath);
       }
