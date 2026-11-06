@@ -24,6 +24,7 @@ Free, no account, no ads, no tracking.
 <img src="https://img.shields.io/badge/iOS-000000?style=flat-square&logo=apple&logoColor=white" alt="iOS">
 <img src="https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black" alt="Linux">
 <img src="https://img.shields.io/badge/macOS-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS">
+<img src="https://img.shields.io/badge/Windows-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows">
 
 </div>
 
@@ -43,8 +44,8 @@ Pick the file for your device from the
 | **Android** | `.apk` | Android 7 or newer |
 | **Linux** | `.AppImage` or `.deb` | Ubuntu 24.04, Debian 13, Fedora 39 or newer (x64) |
 | **Mac** | `.dmg` | Apple silicon, macOS 13 or newer |
+| **Windows** | `.msi` or `.zip` | Windows 10 (version 1803) or newer, x64 |
 | **iPhone, iPad** | — | Not downloadable; [build it yourself](docs/IOS.md) |
-| **Windows** | — | Not yet |
 
 ### Android
 
@@ -97,9 +98,29 @@ The certificate should read `CN=MyTube`, with this SHA-256 fingerprint:
    Do it again after installing a new version.
 3. For the best video quality, install ffmpeg: `brew install ffmpeg`.
 
-**On a computer**, open **Settings → Downloader** and tap **Install**
-the first time, to fetch yt-dlp, the downloader MyTube uses. Phones
-already have it.
+### Windows
+
+- **`.msi`:** open it and follow the steps. MyTube goes in the Start
+  menu and on the desktop.
+- **`.zip`:** unzip it anywhere and run `mytube.exe` in the folder.
+  Keep the folder together; MyTube needs every file in it.
+
+MyTube isn't signed, so Windows may say *"Windows protected your PC"*
+the first time. Choose **More info → Run anyway**.
+
+The first time it starts, MyTube fetches yt-dlp and ffmpeg by itself,
+about 100 MB, so the first download takes a little longer to begin.
+There is nothing to install. If it can't (no connection, say), it tries
+again the next time it starts; yt-dlp can also be installed from
+**Settings → Downloader → Install**.
+
+To update, open the newer `.msi`, or replace the folder with the newer
+`.zip`. Your queue and downloads stay.
+
+**On Linux or a Mac**, open **Settings → Downloader** and tap
+**Install** the first time, to fetch yt-dlp, the downloader MyTube
+uses. Phones already have it, and Windows fetches it by itself
+(above).
 
 ## How to use
 
@@ -144,6 +165,17 @@ flutter pub get
 ./run_task.sh apk        # release APK
 ```
 
+On Windows, `run_task.bat` does the same for the Windows build. It
+needs Visual Studio with *Desktop development with C++*, and CMake to
+pack; with the [WiX Toolset](https://wixtoolset.org/) installed, the
+pack includes the `.msi` too.
+
+```bat
+run_task.bat             :: lists every task
+run_task.bat run         :: build and run it
+run_task.bat pack        :: release .zip, and .msi with WiX
+```
+
 Artifacts land in `build/outputs/`. CI never starts on its own: run
 from the Actions tab, it runs the analyzer and tests and builds the
 packages, and run on a `v*` tag, the release workflow publishes
@@ -152,7 +184,7 @@ everything as a GitHub release.
 - [docs/IOS.md](docs/IOS.md) — building for your own iPhone or iPad
 - [docs/RELEASING.md](docs/RELEASING.md) — signing keys, cutting a release
 - [docs/MACOS.md](docs/MACOS.md) — picking the project up on a Mac
-- [docs/WINDOWS.md](docs/WINDOWS.md) — the plan for a Windows build
+- [docs/WINDOWS.md](docs/WINDOWS.md) — notes on the Windows port
 
 ## Credits and license
 

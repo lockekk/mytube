@@ -14,13 +14,13 @@ download, so MyTube redistributes it) versus **provided by the system or
 fetched at runtime** (MyTube never redistributes it, and its licence
 imposes nothing on this project's releases).
 
-| Component | Android `.apk` | iOS (own devices) | Linux `.AppImage` / `.deb` | macOS `.dmg` |
-| --- | --- | --- | --- | --- |
-| yt-dlp | bundled | bundled, updated at runtime | fetched at runtime | fetched at runtime |
-| Python runtime | bundled | bundled | — | — |
-| ffmpeg | bundled | — | bundled | system package |
-| libmpv | bundled | bundled | bundled | bundled |
-| Flutter engine | bundled | bundled | bundled | bundled |
+| Component | Android `.apk` | iOS (own devices) | Linux `.AppImage` / `.deb` | macOS `.dmg` | Windows `.msi` / `.zip` |
+| --- | --- | --- | --- | --- | --- |
+| yt-dlp | bundled | bundled, updated at runtime | fetched at runtime | fetched at runtime | fetched at runtime |
+| Python runtime | bundled | bundled | — | — | — |
+| ffmpeg | bundled | — | bundled | system package | fetched at runtime |
+| libmpv | bundled | bundled | bundled | bundled | bundled |
+| Flutter engine | bundled | bundled | bundled | bundled | bundled |
 
 The iOS build is not distributed — it is built from source and installed
 on the builder's own devices — so it carries no redistribution
@@ -37,10 +37,12 @@ version every copied file came from; the corresponding source is
 
 On desktop, yt-dlp is downloaded by the app into its own storage at
 runtime ([`desktop_tools.dart`](lib/services/ytdlp/desktop_tools.dart)),
-which is the user fetching it, not this project shipping it.
+which is the user fetching it, not this project shipping it. On Windows
+ffmpeg is fetched the same way, on first start.
 
 So the redistribution obligations fall on **the Android APK** and **the
-Linux artifacts** alike, and more lightly on the macOS dmg.
+Linux artifacts** alike, and more lightly on the macOS dmg and the
+Windows packages.
 
 ## Components and licences
 
@@ -69,7 +71,9 @@ Linux artifacts** alike, and more lightly on the macOS dmg.
   separate, LGPL build — see *Playback*.)
   On Linux, Ubuntu 24.04's FFmpeg 6.1.1 is bundled, built with
   `--enable-gpl`: GPL-2.0-or-later. Its libraries serve libmpv as well.
-  A system package on macOS.
+  A system package on macOS. On Windows the app fetches it at runtime
+  from [yt-dlp/FFmpeg-Builds](https://github.com/yt-dlp/FFmpeg-Builds)
+  (the `win64-gpl-shared` build), so this project does not ship it.
 
 ### Playback
 
@@ -88,6 +92,12 @@ Linux artifacts** alike, and more lightly on the macOS dmg.
   which is built with mpv's default `gpl=true` and links the GPL FFmpeg
   above: GPL-2.0-or-later. Both GPL-2.0-or-later components can be
   combined under this project's GPL-3.0.
+  On Windows, media_kit downloads a prebuilt `libmpv-2.dll` at build
+  time from
+  [libmpv-win32-video-build](https://github.com/media-kit/libmpv-win32-video-build)
+  (release 2023-09-24). Read from the DLL itself, it is built with
+  `-Dgpl=false` around FFmpeg n6.0 configured `--disable-gpl
+  --enable-version3`: LGPL, as on Android and macOS.
 
 ### Flutter and Dart packages
 
