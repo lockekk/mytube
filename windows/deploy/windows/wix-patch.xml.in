@@ -1,0 +1,32 @@
+<CPackWiXPatch>
+  <!-- "Launch MyTube now" on the installer's last page. -->
+  <CPackWiXFragment Id="#PRODUCT">
+    <UI>
+      <Publish Dialog="ExitDialog"
+               Control="Finish"
+               Event="DoAction"
+               Value="RunMyTube"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed" />
+      <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+      <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch MyTube now" />
+    </UI>
+
+    <CustomAction
+      Id="RunMyTube"
+      ExeCommand="[INSTALL_ROOT]mytube.exe"
+      Directory="INSTALL_ROOT"
+      Execute="immediate"
+      Impersonate="yes"
+      Return="asyncNoWait" />
+  </CPackWiXFragment>
+
+  <!-- Desktop shortcut, attached to the component holding mytube.exe. -->
+  <CPackWiXFragment Id="CM_CP_mytube.exe">
+    <Shortcut Id="ApplicationDesktopShortcut"
+              Name="MyTube"
+              Description="A share-to-queue YouTube downloader and offline player."
+              Target="[#CM_FP_mytube.exe]"
+              WorkingDirectory="INSTALL_ROOT"
+              Directory="DesktopFolder" />
+  </CPackWiXFragment>
+</CPackWiXPatch>
