@@ -15,6 +15,7 @@ import '../queue/queue_order.dart';
 import 'audio_focus.dart';
 import 'audio_route.dart';
 import 'loudness.dart';
+import 'paired_devices.dart';
 import 'traced_player.dart';
 
 /// Playback for the queue: one media_kit [Player] shared by every item,
@@ -33,6 +34,8 @@ class PlayerService extends ChangeNotifier {
     // to an app that has played nothing yet is exactly the case it
     // exists for, and a watcher that has not started sees no device to
     // refuse the play from.
+    PairedDevices.watchLinks((name, connected) =>
+        unawaited(_route.noteBluetooth(name, connected: connected)));
     unawaited(_route.watch());
   }
 
@@ -72,6 +75,7 @@ class PlayerService extends ChangeNotifier {
     onUnplugged: _pauseForUnplug,
     onReplugged: _resumeAfterUnplug,
     onBlockedPlay: _pauseForBlockedDevice,
+    onBlockChanged: blockChanged,
     // Read through on every call, never torn off: the set is replaced
     // when the user ticks a box, and a tear-off would hold the one that
     // existed the first time anything played.
@@ -84,6 +88,32 @@ class PlayerService extends ChangeNotifier {
   /// Lists what is connected now, so the settings screen can offer the
   /// device someone is sitting in front of rather than an empty list.
   Future<void> refreshAudioDevices() => _route.refresh();
+
+  /// True while a device the user has blocked is connected, when the
+  /// media session says nothing about what is playing. A car's screen
+  /// reads that session and there is only the one, so the notification
+  /// and the lock screen go blank with it.
+  bool get hiddenFromDevice => _route.blockedDeviceHere;
+
+  /// True when there is no session at all for the device to see: it is
+  /// connected and the user has not started anything since it came.
+  ///
+  /// Not simply "not playing". Between one item and the next nothing is
+  /// playing for as long as the next one takes to find, and leaving then
+  /// would drop the foreground service in the middle of a drive, with no
+  /// way back to it from the background.
+  bool get withdrawnFromDevice =>
+      hiddenFromDevice && !playing && !_startedWithDevice;
+
+  /// Whether playback has been started since the blocked device came, or
+  /// was already running when it did.
+  bool _startedWithDevice = false;
+
+  /// A blocked device came or went, or the user changed the list.
+  void blockChanged() {
+    _startedWithDevice = _playing;
+    _publish();
+  }
 
   /// True while a duck is in force, so the restore can be made
   /// idempotent and can be driven from more than one place.
@@ -1202,10 +1232,12 @@ class PlayerService extends ChangeNotifier {
   /// Starts playing, taking the audio focus first so whatever else is
   /// making noise — YouTube, a podcast — stops rather than plays over
   /// the top of this.
-  /// [fromSession] says the command came from outside the app. A device
-  /// the user has blocked is refused here: a car stereo pressing play
-  /// as it connects is the device asking, not the person.
-  Future<void> play({bool fromSession = false}) async {
+  /// [fromSession] says the command came from outside the app, and
+  /// [fromKey] that it came as a media key rather than from the
+  /// notification or the lock screen. While a device the user has blocked
+  /// is connected a key is refused: a car stereo pressing play is the
+  /// device asking, not the person.
+  Future<void> play({bool fromSession = false, bool fromKey = false}) async {
     // The speaker's offer may have run out while the CPU slept, with
     // nothing awake to notice. This play is the first to ask.
     if (fromSession) _checkSpeakerOffer();
@@ -1214,10 +1246,16 @@ class PlayerService extends ChangeNotifier {
           '${_current?.title} has finished');
       return;
     }
-    if (fromSession && !_route.allowsPlayFromSession()) {
-      DebugLogger.log(_tag, 'refused a play from a blocked device');
-      return;
+    if (fromKey) {
+      // Waited for: when the car's own key started the app, this is the
+      // first thing to run, ahead of the list of what is connected.
+      await _route.watch();
+      if (!_route.allowsPlayFromKey()) {
+        DebugLogger.log(_tag, 'refused a play from a blocked device');
+        return;
+      }
     }
+    if (hiddenFromDevice) _startedWithDevice = true;
     _setFinish(_Finish.none);
     _pausedByInterruption = false;
     await _focus.take();
@@ -1253,6 +1291,8 @@ class PlayerService extends ChangeNotifier {
   Future<void> _resumeAfterInterruption() async {
     if (!_pausedByInterruption) return;
     _pausedByInterruption = false;
+    // A blocked device that came during the call did not see this start.
+    if (withdrawnFromDevice) return;
     await player.play();
   }
 
@@ -1274,12 +1314,14 @@ class PlayerService extends ChangeNotifier {
   /// connected. Put it back, without arming anything: this device is
   /// owed nothing.
   Future<void> _pauseForBlockedDevice() async {
+    // The device's doing, not the user's, whatever was noted when it came.
+    _startedWithDevice = false;
     if (!_playing) return;
     await player.pause();
   }
 
   Future<void> _resumeAfterUnplug() async {
-    if (_current == null || _playing) return;
+    if (_current == null || _playing || hiddenFromDevice) return;
     // Through [play] rather than the player directly, so the focus is
     // asked for again: it may well have gone to another app during the
     // silence.

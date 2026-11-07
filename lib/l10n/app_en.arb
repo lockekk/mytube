@@ -407,7 +407,7 @@
     }
   },
   "bluetoothDevices": "Bluetooth devices",
-  "bluetoothExplainer": "A ticked device may not start playback when it connects. It can still control what is already playing.",
+  "bluetoothExplainer": "While a ticked device is connected, only pressing play on this phone starts playback, and the device's screen shows nothing about what is playing. It can still pause or skip what you started.",
   "bluetoothListUnreadable": "MyTube could not read the paired list, so it can only offer devices it has seen. Connect the device once with MyTube running and it will appear here.",
   "bluetoothNonePaired": "No Bluetooth audio devices are paired with this phone.",
   "sectionDownloader": "Downloader",

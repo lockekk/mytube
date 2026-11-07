@@ -16,8 +16,8 @@ import '../core/debug_logger.dart';
 ///
 /// Two rules live here, and they are two because one signal cannot
 /// separate them. Headphones going away pauses, and *those* headphones
-/// coming back picks up again. A device that connects and presses play
-/// — which is what a car stereo does — is refused.
+/// coming back picks up again. A device on the user's block list starts
+/// nothing, for as long as it is connected.
 ///
 /// The split between them is cause, not device: a car stereo and a pair
 /// of earbuds both arrive as `bluetoothA2dp` and both send a play as
@@ -32,6 +32,14 @@ import '../core/debug_logger.dart';
 /// through when you parked. Nothing observable distinguishes that from
 /// headphones, so it is not guessed at: [isBlocked] answers it, from a
 /// list the user ticks.
+///
+/// The block is about the device being connected, not about the moment
+/// it connected, and the audio framework cannot be relied on for either.
+/// Once Android has stopped the foreground service of a long-paused app
+/// its device updates stop arriving: a car connecting then was reported
+/// four minutes late, as it drove away, and its play had gone straight
+/// through. Android's Bluetooth broadcast is what reaches an app in that
+/// state, so that is what [noteBluetooth] listens to.
 ///
 /// This is not an interruption in the audio-focus sense, which is why
 /// it does not live in [AudioFocus]: nothing else wants to be heard, so
@@ -56,11 +64,11 @@ class AudioRoute {
     required this.onUnplugged,
     required this.onReplugged,
     required this.onBlockedPlay,
+    required this.onBlockChanged,
     required this.isBlocked,
     required this.noteDevice,
     this.settle = const Duration(milliseconds: 600),
     this.sessionPauseGrace = const Duration(seconds: 8),
-    this.connectGrace = const Duration(seconds: 60),
   });
 
   /// The headphones are gone: stop making noise.
@@ -77,6 +85,9 @@ class AudioRoute {
   /// arrived before Android said it had connected. Undo it.
   final Future<void> Function() onBlockedPlay;
 
+  /// [blockedDeviceHere] has changed.
+  final void Function() onBlockChanged;
+
   /// Whether the user has said this device may not start playback.
   ///
   /// Asked by name, not by the key the rest of this class matches on.
@@ -88,16 +99,6 @@ class AudioRoute {
   /// Remembers a device by name, so the settings list has something to
   /// offer even where the paired list cannot be read.
   final void Function(String name) noteDevice;
-
-  /// How long after a blocked device connects its play commands are
-  /// refused.
-  ///
-  /// A minute, which is long by the standards of everything else here.
-  /// A head unit does not always ask the moment the link is up — some
-  /// wait for the radio to finish booting — and the cost of overshoot
-  /// is small: after a minute, a play is plainly a person pressing a
-  /// button on the dashboard, and that still works.
-  final Duration connectGrace;
 
   /// How long after a pause from the media session an unplug still
   /// counts as part of the same event.
@@ -142,7 +143,7 @@ class AudioRoute {
   };
 
   final _subs = <StreamSubscription<dynamic>>[];
-  bool _watching = false;
+  Future<void>? _watching;
 
   /// The devices that left, by the identity that survives a reconnect.
   ///
@@ -160,15 +161,14 @@ class AudioRoute {
   /// When a pause last came in from the media session.
   DateTime? _sessionPausedAt;
 
-  /// When a blocked device last connected, and which one. A play
-  /// arriving in the meantime is that device's, not the user's.
-  DateTime? _blockedArrivedAt;
-  String? _blockedDevice;
+  /// What is connected now, by the keys [_identify] builds, plus a
+  /// `link:` key for each device [noteBluetooth] has reported.
+  final _here = <String>{};
 
-  /// When the media session last got a play through. Read on a blocked
+  /// When a media key last got a play through. Read on a blocked
   /// device's arrival, for the case where its play outran Android's own
   /// news that it had connected.
-  DateTime? _sessionPlayedAt;
+  DateTime? _keyPlayedAt;
 
   /// The listening devices a hold was taken on, those of them still
   /// connected, and what to call when it lets go. See [holdWhileConnected].
@@ -176,18 +176,18 @@ class AudioRoute {
   Set<String> _heldLeft = const {};
   void Function()? _onHoldReleased;
 
-  /// Starts watching. Cheap to call again; the first call wins.
-  ///
-  /// Called when playback starts rather than at startup, because until
-  /// something is playing there is nothing for an unplug to interrupt.
-  Future<void> watch() async {
-    if (_watching) return;
-    _watching = true;
+  /// Starts watching. Cheap to call again; the first call wins, and
+  /// waiting on it waits for the first list of what is connected.
+  Future<void> watch() => _watching ??= _watch();
+
+  Future<void> _watch() async {
     try {
       final session = await AudioSession.instance;
       _subs.add(session.becomingNoisyEventStream.listen((_) => onNoisy()));
       _subs.add(session.devicesChangedEventStream.listen(onDevicesChanged));
-      await refresh();
+      final devices = await _outputs();
+      _noteArrivals(devices);
+      noteConnected(devices);
     } catch (e) {
       DebugLogger.log(_tag, 'could not watch the audio route: $e');
       // Torn down rather than left half-built: the next play tries
@@ -203,13 +203,53 @@ class AudioRoute {
   /// change event, so without this the settings list would be empty
   /// for exactly the device someone opens it to block — the car they
   /// are sitting in.
-  Future<void> refresh() async {
+  Future<void> refresh() async => _noteArrivals(await _outputs());
+
+  Future<Set<AudioDevice>> _outputs() async {
     try {
       final session = await AudioSession.instance;
-      _noteArrivals(await session.getDevices(includeInputs: false));
+      return await session.getDevices(includeInputs: false);
     } catch (e) {
       DebugLogger.log(_tag, 'could not list the audio devices: $e');
+      return const {};
     }
+  }
+
+  /// Whether a device the user has blocked is connected right now.
+  bool get blockedDeviceHere => _here.any(_keyIsBlocked);
+
+  void _changeHere(void Function() change) {
+    final before = blockedDeviceHere;
+    change();
+    if (blockedDeviceHere != before) onBlockChanged();
+  }
+
+  /// Takes in what was already connected when the app started, which
+  /// sends no change event. Startup only: a process that has just begun
+  /// has a true list, and one that has been frozen may not.
+  ///
+  /// This is what catches a car whose key press started the app.
+  @visibleForTesting
+  void noteConnected(Set<AudioDevice> devices) =>
+      _changeHere(() => _here.addAll(_headphonesIn(devices)));
+
+  /// Android's Bluetooth broadcast: [name] has connected or gone.
+  ///
+  /// The one report that reaches an app Android has frozen, so it is
+  /// believed over the audio framework. A departure clears every key of
+  /// that name, including any the audio framework never took back. The
+  /// reverse does not hold: a car can stop being the output while it
+  /// stays connected, as it did when a speaker took over the audio.
+  Future<void> noteBluetooth(String name, {required bool connected}) async {
+    DebugLogger.log(_tag, 'bluetooth ${connected ? 'link up' : 'gone'}: $name');
+    _changeHere(() {
+      if (connected) {
+        _here.add('link:$name');
+      } else {
+        _here.removeWhere((key) => nameIn(key) == name);
+      }
+    });
+    if (connected) await _blockedArrivals({'link:$name'});
   }
 
   /// A pause arrived from the media session — a notification, a lock
@@ -228,7 +268,7 @@ class AudioRoute {
   /// stays wherever they just put it, whatever the headphones do next.
   void forget() {
     _sessionPausedAt = null;
-    _sessionPlayedAt = null;
+    _keyPlayedAt = null;
     if (!_owedResume && _left.isEmpty) return;
     DebugLogger.log(_tag, 'no longer waiting for the headphones');
     _settleTimer?.cancel();
@@ -249,16 +289,8 @@ class AudioRoute {
   /// Returns whether any such device was connected. None means the sound
   /// was on the device's own speaker, where only an arrival lets go, and
   /// the caller decides how long to wait otherwise.
-  Future<bool> holdWhileConnected(void Function() released) async {
-    var connected = const <AudioDevice>{};
-    try {
-      final session = await AudioSession.instance;
-      connected = await session.getDevices(includeInputs: false);
-    } catch (e) {
-      DebugLogger.log(_tag, 'could not list the audio devices: $e');
-    }
-    return holdFor(connected, released);
-  }
+  Future<bool> holdWhileConnected(void Function() released) async =>
+      holdFor(await _outputs(), released);
 
   @visibleForTesting
   bool holdFor(Set<AudioDevice> connected, void Function() released) {
@@ -312,6 +344,9 @@ class AudioRoute {
     gone.removeAll(back);
     _checkHold(gone, back);
     _noteArrivals(event.devicesAdded);
+    _changeHere(() => _here
+      ..removeAll(gone)
+      ..addAll(back));
     if (gone.isNotEmpty) await _unplugged(gone);
     if (back.isNotEmpty) _replugged(back);
     await _blockedArrivals(back);
@@ -336,42 +371,45 @@ class AudioRoute {
 
   bool _keyIsBlocked(String key) => isBlocked(nameIn(key));
 
-  /// A device the user has blocked just connected. Nothing it says for
-  /// the next [connectGrace] counts as the user speaking.
+  /// A device the user has blocked just connected. [blockedDeviceHere]
+  /// says no to it from here on, which leaves any play that got in first.
   Future<void> _blockedArrivals(Set<String> back) async {
     final blocked = back.where(_keyIsBlocked).toList();
     if (blocked.isEmpty) return;
-    _blockedArrivedAt = DateTime.now();
-    _blockedDevice = blocked.first;
     DebugLogger.log(_tag, 'blocked device connected: ${blocked.join(', ')}');
     // The other order. The pause side of this class already knows that
     // a device's key press can outrun Android's news about the device
     // by seconds — that is why [noteSessionPause] exists — and there is
     // no reason a connection should behave differently. If a play got
     // through just before this arrival, it was this device's doing.
-    final played = _sessionPlayedAt;
+    final played = _keyPlayedAt;
     if (played == null) return;
     if (DateTime.now().difference(played) >= sessionPauseGrace) return;
-    _sessionPlayedAt = null;
+    _keyPlayedAt = null;
     DebugLogger.log(_tag, 'it had already started playback: undoing that');
     await onBlockedPlay();
   }
 
-  /// Whether a play arriving from the media session is the user's, or
-  /// the noise a device makes on connecting.
+  /// Whether a media key pressing play is to be obeyed.
   ///
-  /// Only a blocked device is refused. Everything else is taken at its
-  /// word: a play from a notification, a lock screen or a headset is
-  /// how most playback starts, and refusing those on a guess would
-  /// break far more than it fixed.
-  bool allowsPlayFromSession() {
-    final at = _blockedArrivedAt;
-    if (at == null || DateTime.now().difference(at) >= connectGrace) {
-      _sessionPlayedAt = DateTime.now();
-      return true;
+  /// A key does not say whose it is, so with a blocked device connected
+  /// every one is taken to be that device's: the play it sends on
+  /// connecting, the one it sends once its radio has booted, and a finger
+  /// on the dashboard all look the same. The app's own button, the
+  /// notification and the lock screen are not keys and are not asked
+  /// about, which is what leaves the user a way to start playback.
+  ///
+  /// Everything else is taken at its word: a headset's key is how a lot
+  /// of playback starts, and refusing those on a guess would break far
+  /// more than it fixed.
+  bool allowsPlayFromKey() {
+    if (blockedDeviceHere) {
+      final devices = _here.where(_keyIsBlocked).map(nameIn).toSet();
+      DebugLogger.log(_tag, 'refused a play from ${devices.join(', ')}');
+      return false;
     }
-    DebugLogger.log(_tag, 'refused a play from $_blockedDevice');
-    return false;
+    _keyPlayedAt = DateTime.now();
+    return true;
   }
 
   Future<void> _unplugged(Set<String> gone) async {
@@ -414,7 +452,7 @@ class AudioRoute {
       return;
     }
     final matched = back.where(_left.contains).toList();
-    if (matched.any(_keyIsBlocked)) {
+    if (matched.isNotEmpty && blockedDeviceHere) {
       DebugLogger.log(_tag, 'back, but blocked from resuming: $matched');
       _owedResume = false;
       _left = const {};
@@ -470,6 +508,6 @@ class AudioRoute {
       unawaited(sub.cancel());
     }
     _subs.clear();
-    _watching = false;
+    _watching = null;
   }
 }

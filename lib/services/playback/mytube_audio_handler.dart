@@ -61,10 +61,16 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
   static final MediaItem? _nothing =
       Platform.isAndroid ? const MediaItem(id: '', title: '') : null;
 
+  /// True for the moment [click] is handing a key press to [play].
+  ///
+  /// How a car's play is told from a tap on the notification or the lock
+  /// screen, which reach [play] without passing through [click].
+  bool _keyPress = false;
+
   @override
   Future<void> play() {
     _arrived('play');
-    return _player.play(fromSession: true);
+    return _player.play(fromSession: true, fromKey: _keyPress);
   }
 
   @override
@@ -76,7 +82,12 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> click([MediaButton button = MediaButton.media]) {
     _arrived('click(${button.name})');
-    return super.click(button);
+    // super.click reaches play() before its first await, so the flag is
+    // only up for that long and cannot land on another command.
+    _keyPress = true;
+    final handled = super.click(button);
+    _keyPress = false;
+    return handled;
   }
 
   @override
@@ -95,13 +106,24 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> skipToNext() {
     _arrived('skipToNext');
+    if (_refusesSkip) return Future<void>.value();
     return _player.skipToNext();
   }
 
   @override
   Future<void> skipToPrevious() {
     _arrived('skipToPrevious');
+    if (_refusesSkip) return Future<void>.value();
     return _player.skipToPrevious();
+  }
+
+  /// A skip opens the item it lands on and starts it, so from a paused
+  /// player it is one more way for a blocked device to start playback.
+  /// While something is playing it only moves what the user started.
+  bool get _refusesSkip {
+    if (!_player.hiddenFromDevice || _player.playing) return false;
+    DebugLogger.log(_tag, 'refused a skip while a blocked device is here');
+    return true;
   }
 
   @override
@@ -113,7 +135,9 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
   void _publish() {
     // An ended item is still loaded, but not something to offer: see
     // [PlayerService.ended].
-    final item = _player.ended ? null : _player.current;
+    // Nor is anything, to a device the user has blocked.
+    final hidden = _player.hiddenFromDevice;
+    final item = _player.ended || hidden ? null : _player.current;
 
     // Starting playback says what is loaded again, changed or not.
     //
@@ -186,16 +210,20 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
       androidCompactActionIndices: const [1],
       processingState: _processingState,
       playing: _player.playing,
-      updatePosition: _player.position,
-      bufferedPosition: _player.position,
-      speed: _player.rate,
+      // Stopped at zero rather than left out: a car counts the clock up
+      // from these by itself.
+      updatePosition: hidden ? Duration.zero : _player.position,
+      bufferedPosition: hidden ? Duration.zero : _player.position,
+      speed: hidden ? 0 : _player.rate,
     ));
   }
 
   AudioProcessingState get _processingState {
     // Idle is what stops the service: audio_service takes the
     // notification down and lets the session go inactive.
-    if (_player.current == null || _player.ended) {
+    if (_player.current == null ||
+        _player.ended ||
+        _player.withdrawnFromDevice) {
       return AudioProcessingState.idle;
     }
     if (_player.buffering) return AudioProcessingState.buffering;

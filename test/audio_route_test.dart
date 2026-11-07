@@ -38,6 +38,7 @@ void main() {
   late AudioRoute route;
   late Set<String> blocked;
   late List<String> seen;
+  late int blockChanges;
 
   setUp(() {
     playing = true;
@@ -45,10 +46,12 @@ void main() {
     resumes = 0;
     blocked = <String>{};
     seen = <String>[];
+    blockChanges = 0;
     route = AudioRoute(
       settle: Duration.zero,
       isBlocked: blocked.contains,
       noteDevice: seen.add,
+      onBlockChanged: () => blockChanges++,
       onBlockedPlay: () async {
         playing = false;
         pauses++;
@@ -219,6 +222,7 @@ void main() {
         sessionPauseGrace: Duration.zero,
         isBlocked: blocked.contains,
         noteDevice: seen.add,
+        onBlockChanged: () {},
         onBlockedPlay: () async {},
         onUnplugged: () async => false,
         onReplugged: () async => resumes++,
@@ -262,31 +266,106 @@ void main() {
     test('is refused when it presses play on connecting', () async {
       await route.onDevicesChanged(
           _back({_device(id: '3', name: 'Car Audio')}));
-      expect(route.allowsPlayFromSession(), isFalse);
+      expect(route.allowsPlayFromKey(), isFalse);
     });
 
-    test('does not refuse a play long after it connected', () async {
-      // A person pressing the button on the dashboard, which is not the
-      // thing being blocked.
-      route = AudioRoute(
-        settle: Duration.zero,
-        connectGrace: Duration.zero,
-        isBlocked: blocked.contains,
-        noteDevice: seen.add,
-        onBlockedPlay: () async {},
-        onUnplugged: () async => false,
-        onReplugged: () async => resumes++,
-      );
+    test('is refused for as long as it stays connected', () async {
+      // A finger on the dashboard looks exactly like the car's own play,
+      // so neither counts: only the phone starts anything.
       await route.onDevicesChanged(
           _back({_device(id: '3', name: 'Car Audio')}));
-      expect(route.allowsPlayFromSession(), isTrue);
+      expect(route.allowsPlayFromKey(), isFalse);
+      expect(route.allowsPlayFromKey(), isFalse);
+      await route.onDevicesChanged(
+          _gone({_device(id: '3', name: 'Car Audio')}));
+      expect(route.allowsPlayFromKey(), isTrue);
+    });
+
+    test('is refused when the audio framework never mentioned it', () async {
+      // Recorded from a Pixel 9 on 2026-11-07. Android had stopped the
+      // foreground service of the paused app, and its device updates
+      // stopped with it, so the only arrival came as the car left:
+      //
+      //   13:49:02 FOREGROUND_SERVICE_STOP
+      //   13:59:47 ACL connected, car
+      //   14:00:00.8 click(media), play let through
+      //   14:03:51.35 ACL disconnected, car
+      //   14:03:51.40 gone=EDIFIER MR5 back=Pioneer Navi
+      await route.noteBluetooth(car, connected: true);
+      expect(route.allowsPlayFromKey(), isFalse);
+    });
+
+    test('is refused when it was already connected at startup', () {
+      // The car's own key starting the app: no change event ever comes.
+      route.noteConnected({
+        _device(id: '3', name: 'Car Audio'),
+        _device(
+            id: '2', name: 'speaker', type: AudioDeviceType.builtInSpeaker),
+      });
+      expect(route.allowsPlayFromKey(), isFalse);
+    });
+
+    test('stays blocked when something else becomes the output', () async {
+      // Also from 2026-11-07: a speaker took the audio at 14:30:02 and
+      // the car stayed connected until 14:30:27.
+      await route.noteBluetooth(car, connected: true);
+      await route.onDevicesChanged(
+          _back({_device(id: '3', name: 'Car Audio')}));
+      await route.onDevicesChanged(
+          _gone({_device(id: '3', name: 'Car Audio')}));
+      expect(route.blockedDeviceHere, isTrue);
+      await route.noteBluetooth(car, connected: false);
+      expect(route.blockedDeviceHere, isFalse);
+    });
+
+    test('a departure the audio framework missed is put right', () async {
+      await route.onDevicesChanged(
+          _back({_device(id: '3', name: 'Car Audio')}));
+      await route.noteBluetooth(car, connected: false);
+      expect(route.allowsPlayFromKey(), isTrue);
+    });
+
+    test('a late arrival as it leaves does not stick', () async {
+      await route.noteBluetooth(car, connected: true);
+      await route.noteBluetooth(car, connected: false);
+      await route.onDevicesChanged(
+          _back({_device(id: '3', name: 'Car Audio')}));
+      await route.onDevicesChanged(
+          _gone({_device(id: '3', name: 'Car Audio')}));
+      expect(route.blockedDeviceHere, isFalse);
+    });
+
+    test('says when it comes and goes, once each', () async {
+      await route.noteBluetooth(car, connected: true);
+      await route.onDevicesChanged(
+          _back({_device(id: '3', name: 'Car Audio')}));
+      expect(blockChanges, 1);
+      await route.noteBluetooth(car, connected: false);
+      expect(blockChanges, 2);
+    });
+
+    test('is undone when the broadcast is what brings the news', () async {
+      expect(route.allowsPlayFromKey(), isTrue);
+      await route.noteBluetooth(car, connected: true);
+      expect(pauses, 1);
+    });
+
+    test('stops any other headphones being resumed for', () async {
+      await route.onDevicesChanged(
+          _gone({_device(id: '7', name: 'WF-1000XM5')}));
+      expect(pauses, 1);
+      await route.noteBluetooth(car, connected: true);
+      await route.onDevicesChanged(
+          _back({_device(id: '8', name: 'WF-1000XM5')}));
+      await settled();
+      expect(resumes, 0);
     });
 
     test('is undone when its play outran the news that it connected',
         () async {
       // The order the earbuds taught us to expect: the device's key
       // press arrives seconds before Android says the device is there.
-      expect(route.allowsPlayFromSession(), isTrue);
+      expect(route.allowsPlayFromKey(), isTrue);
       await route.onDevicesChanged(
           _back({_device(id: '3', name: 'Car Audio')}));
       expect(pauses, 1);
@@ -306,8 +385,16 @@ void main() {
     test('leaves other devices alone', () async {
       await route.onDevicesChanged(
           _back({_device(id: '5', name: 'WF-1000XM5')}));
-      expect(route.allowsPlayFromSession(), isTrue);
+      expect(route.allowsPlayFromKey(), isTrue);
     });
+  });
+
+  test('ticking a device already connected blocks it at once', () async {
+    await route.onDevicesChanged(
+        _back({_device(id: '3', name: 'Car Audio')}));
+    expect(route.allowsPlayFromKey(), isTrue);
+    blocked.add('Car Audio');
+    expect(route.allowsPlayFromKey(), isFalse);
   });
 
   test('one headset is one entry in the list, however it connects',
@@ -329,7 +416,7 @@ void main() {
     await route.onDevicesChanged(_back({
       _device(id: '3', name: 'Car Audio', type: AudioDeviceType.bluetoothSco),
     }));
-    expect(route.allowsPlayFromSession(), isFalse);
+    expect(route.allowsPlayFromKey(), isFalse);
   });
 
   test('every bluetooth output that turns up is offered for blocking',

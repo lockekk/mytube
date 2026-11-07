@@ -188,9 +188,11 @@ class _SettingsPageState extends State<SettingsPage> {
                                 .contains(device.name),
                             title: Text(device.name),
                             subtitle: Text(device.kind.label),
-                            onChanged: (value) => settings
-                                .setAudioDeviceBlocked(
-                                    device.name, value ?? false),
+                            onChanged: (value) async {
+                              await settings.setAudioDeviceBlocked(
+                                  device.name, value ?? false);
+                              _services.player.blockChanged();
+                            },
                           ),
                       ],
                     ),

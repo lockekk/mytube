@@ -49,6 +49,23 @@ class PairedDevices {
   static const _tag = 'Bluetooth';
   static const _channel = MethodChannel('mytube/bluetooth');
 
+  /// Its own channel, because it runs the other way and on an engine the
+  /// activity may never have attached to: a car's key can start the app
+  /// with no activity at all, and [_channel] only exists once there is one.
+  static const _links = MethodChannel('mytube/bluetooth_links');
+
+  /// Calls [changed] as Bluetooth devices connect and leave.
+  ///
+  /// Android only. Elsewhere nothing reports this, and the audio route's
+  /// own device events are all there is.
+  static void watchLinks(void Function(String name, bool connected) changed) {
+    if (!Platform.isAndroid) return;
+    _links.setMethodCallHandler((call) async {
+      final link = call.arguments as Map<dynamic, dynamic>;
+      changed('${link['name']}', link['connected'] == true);
+    });
+  }
+
   /// The list the settings screen offers, from every source there is.
   ///
   /// Deduplicated by name, which is the whole point of it. One pair of

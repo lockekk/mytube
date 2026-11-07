@@ -12,9 +12,10 @@
     <!-- The media notification that carries the playback controls. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- The paired-device list, for picking which Bluetooth outputs may
-         not start playback on their own. Asked for at the moment that
-         list is opened, never at startup. BLUETOOTH covers the same
-         ground before Android 12, where it is granted on install. -->
+         not start playback on their own, and the broadcasts saying one
+         has connected. Asked for at the moment that list is opened,
+         never at startup. BLUETOOTH covers the same ground before
+         Android 12, where it is granted on install. -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
 
@@ -101,6 +102,17 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MEDIA_BUTTON"/>
+            </intent-filter>
+        </receiver>
+        <!-- Exported because the sender is the Bluetooth app, a different
+             uid. Both actions are protected broadcasts, so nothing else
+             can send them, and the receiver ignores any other action. -->
+        <receiver
+            android:name=".BluetoothLinkReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED"/>
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED"/>
             </intent-filter>
         </receiver>
 

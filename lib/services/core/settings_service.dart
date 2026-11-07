@@ -252,9 +252,10 @@ class SettingsService extends ChangeNotifier {
   /// has connected once while the app was running.
   List<String> get audioDevicesSeen => List.unmodifiable(_audioDevicesSeen);
 
-  /// Devices that may not start playback: they are refused when they
-  /// ask, and playback is never resumed for them. A car stereo that
-  /// announces itself by pressing play is the case this is for.
+  /// Devices that may not start playback or see what is playing. While
+  /// one is connected media keys cannot start anything, playback is never
+  /// resumed for it, and the media session shows nothing. A car stereo
+  /// that announces itself by pressing play is the case this is for.
   Set<String> get audioDevicesBlocked => _audioDevicesBlocked;
 
   /// How many devices are remembered. Long enough for a car, a desk
