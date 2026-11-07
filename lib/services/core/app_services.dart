@@ -206,6 +206,11 @@ class AppServices {
       ),
     );
 
+    // Known now, not when the item comes back after the first frame. A
+    // link shared while the app was closed is delivered a few lines down,
+    // and with no playhead it went to the top: above the item playback
+    // then carried on from, so the row below that was not the new one.
+    if (settings.resumeLastPlayed) queue.nowPlayingId = settings.lastPlayedId;
     await queue.load();
     // Restore is NOT done here. It has to happen after the first frame,
     // with the video controller attached - see [restoreLastPlayed].

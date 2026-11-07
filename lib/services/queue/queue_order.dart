@@ -1,9 +1,9 @@
 import '../../models/queue_item.dart';
 
-/// Where new items go, and which one is fetched next.
+/// Where new items go, which one is fetched next, and what plays next.
 ///
-/// Both answers depend on where the playhead is, which is why they live
-/// together. Pure functions over a queue snapshot, so the rules can be
+/// All three answers depend on where the playhead is, which is why they
+/// live together. Functions over a queue snapshot, so the rules can be
 /// tested without a backend or a player.
 class QueueOrder {
   QueueOrder._();
@@ -40,6 +40,54 @@ class QueueOrder {
     }
     for (var i = 0; i < from; i++) {
       if (items[i].state == ItemState.queued) return items[i];
+    }
+    return null;
+  }
+
+  /// The rows after [currentId], nearest first, exactly as the list shows
+  /// them. What plays next is the row below, and nothing else decides it.
+  ///
+  /// [wrap] carries on round from the top and finishes on [currentId]
+  /// itself. That is Next pressed on the last row, which starts the list
+  /// again. A list that runs out by itself just stops, so one item
+  /// rolling into the next leaves it off.
+  static List<QueueItem> rowsAfter(
+    List<QueueItem> items,
+    String? currentId, {
+    bool wrap = false,
+  }) {
+    final at = items.indexWhere((i) => i.id == currentId);
+    if (at < 0) return const [];
+    return [...items.skip(at + 1), if (wrap) ...items.take(at + 1)];
+  }
+
+  /// The rows above [currentId], nearest first. Unlike [rowsAfter] this
+  /// never wraps: going back from the first row has nowhere to go.
+  static List<QueueItem> rowsBefore(List<QueueItem> items, String? currentId) {
+    final at = items.indexWhere((i) => i.id == currentId);
+    if (at < 0) return const [];
+    return items.take(at).toList().reversed.toList();
+  }
+
+  /// The first of [rows] that can be started, given the chance.
+  ///
+  /// A row with no file yet is not passed over for that alone: [prepare]
+  /// is asked to get it a stream first, as a tap on the row would. Moving
+  /// on to whichever row happened to be downloaded is what made the
+  /// order on screen stop being the order things played in.
+  ///
+  /// Only a row that still cannot start is left behind. A failed one is
+  /// not tried at all, for the same reason the list does not offer it as
+  /// something to tap.
+  static Future<QueueItem?> firstStartable(
+    List<QueueItem> rows,
+    Future<void> Function(QueueItem row) prepare,
+  ) async {
+    for (final row in rows) {
+      if (!row.canStartNow && row.state != ItemState.failed) {
+        await prepare(row);
+      }
+      if (row.canStartNow) return row;
     }
     return null;
   }

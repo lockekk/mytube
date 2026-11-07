@@ -11,6 +11,7 @@ import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
 import '../core/settings_service.dart';
 import '../queue/download_manager.dart';
+import '../queue/queue_order.dart';
 import 'audio_focus.dart';
 import 'audio_route.dart';
 import 'loudness.dart';
@@ -716,6 +717,7 @@ class PlayerService extends ChangeNotifier {
       DebugLogger.log(_tag, 'refusing to play ${item.title}: nothing to open');
       return;
     }
+    _step++;
     _cancelStreamWatchdog();
     // A new item is a fresh start; whatever the last one was waiting
     // for, it is not waiting any more.
@@ -1235,12 +1237,14 @@ class PlayerService extends ChangeNotifier {
     // A pause of the user's own keeps the focus: they are expected back,
     // and the notification's play button should not have to fight for it
     // again. It is released when playback stops for good.
+    _step++;
     _pausedByInterruption = false;
     if (fromSession) _route.noteSessionPause();
     await player.pause();
   }
 
   Future<void> _pauseForInterruption() async {
+    _step++;
     if (!_playing) return;
     _pausedByInterruption = true;
     await player.pause();
@@ -1260,6 +1264,7 @@ class PlayerService extends ChangeNotifier {
   /// audio focus, and nothing about an unplug moves the focus anywhere.
   /// Holding on to it is also what makes the resume instant.
   Future<bool> _pauseForUnplug() async {
+    _step++;
     if (!_playing) return false;
     await player.pause();
     return true;
@@ -1333,6 +1338,7 @@ class PlayerService extends ChangeNotifier {
   /// including audio_service tearing its own service down when the app
   /// is replaced. Stopping is not the same as starting again.
   Future<void> stop() async {
+    _step++;
     _pausedByInterruption = false;
     _route.forget();
     await player.pause();
@@ -1374,9 +1380,17 @@ class PlayerService extends ChangeNotifier {
     _publish();
   }
 
+  /// Goes to the row below, or to the first row from the last one.
   Future<void> skipToNext() async {
-    final next = _neighbour(1);
-    if (next != null) await playItem(next);
+    final step = ++_step;
+    final next = await _firstPlayable(
+      QueueOrder.rowsAfter(_queue.items, _current?.id, wrap: true),
+    );
+    if (next == null || step != _step) return;
+    // Round to the item already playing, as a queue of one does. Resuming
+    // it would reopen it exactly where it is, which looks like the press
+    // did nothing.
+    await playItem(next, resume: next.id != _current?.id);
   }
 
   Future<void> skipToPrevious() async {
@@ -1386,29 +1400,49 @@ class PlayerService extends ChangeNotifier {
       await seek(Duration.zero);
       return;
     }
-    final previous = _neighbour(-1);
-    if (previous != null) await playItem(previous);
+    final step = ++_step;
+    final previous = await _firstPlayable(
+      QueueOrder.rowsBefore(_queue.items, _current?.id),
+    );
+    if (previous != null && step == _step) await playItem(previous);
   }
 
-  bool get hasNext => _neighbour(1) != null;
-  bool get hasPrevious => _neighbour(-1) != null || _position > const Duration(seconds: 3);
+  bool get hasNext =>
+      QueueOrder.rowsAfter(_queue.items, _current?.id, wrap: true).isNotEmpty;
+  bool get hasPrevious =>
+      QueueOrder.rowsBefore(_queue.items, _current?.id).isNotEmpty ||
+      _position > const Duration(seconds: 3);
 
-  /// The nearest startable item [step] positions away in queue order.
+  /// How long moving to another row may wait for a stream, across every
+  /// row it tries.
   ///
-  /// An item with a stream resolved counts: waiting for its download to
-  /// finish when it could be playing now is exactly what this feature
-  /// exists to stop. One with neither a file nor a stream is skipped
-  /// rather than stalling the run.
-  QueueItem? _neighbour(int step) {
-    final item = _current;
-    if (item == null) return null;
-    final items = _queue.items;
-    final index = items.indexWhere((i) => i.id == item.id);
-    if (index < 0) return null;
-    for (var i = index + step; i >= 0 && i < items.length; i += step) {
-      if (items[i].canStartNow) return items[i];
-    }
-    return null;
+  /// Generous on purpose, because giving up plays the wrong row. A stream
+  /// takes about 11 seconds to resolve on a phone alone, but 38 was seen
+  /// with a download and a second probe running beside it, and 25 here
+  /// jumped the very row this exists to reach. The limit is only for one
+  /// that keeps failing, which would otherwise hold playback through a
+  /// download's whole set of retries; a row that has given up is marked
+  /// failed and is not waited for at all.
+  static const _stepWait = Duration(seconds: 60);
+
+  /// Moves on whenever something else decides what plays. Waiting for a
+  /// stream takes long enough for a tap, a second press or the headphones
+  /// going away to land in the middle of it, and whichever came last wins:
+  /// a step that was overtaken must not start anything when it returns.
+  int _step = 0;
+
+  /// The first of [rows] to play, in order. See [QueueOrder.firstStartable].
+  Future<QueueItem?> _firstPlayable(List<QueueItem> rows) {
+    final waited = Stopwatch()..start();
+    return QueueOrder.firstStartable(rows, (row) async {
+      final left = _stepWait - waited.elapsed;
+      if (left > Duration.zero) {
+        await _queue.ensurePreview(row.id).timeout(left, onTimeout: () {});
+      }
+      if (!row.canStartNow) {
+        DebugLogger.log(_tag, 'passing over ${row.title}: no file, no stream');
+      }
+    });
   }
 
   Future<void> _onCompleted() async {
@@ -1416,7 +1450,11 @@ class PlayerService extends ChangeNotifier {
     if (item != null) _queue.rememberPosition(item.id, 0);
 
     final sleepHere = stopAtItemEnd?.call() ?? false;
-    final next = (autoPlayNext && !sleepHere) ? _neighbour(1) : null;
+    final step = ++_step;
+    final next = (autoPlayNext && !sleepHere)
+        ? await _firstPlayable(QueueOrder.rowsAfter(_queue.items, item?.id))
+        : null;
+    if (step != _step) return;
     final outcome = sleepHere
         ? 'stopping for the sleep timer'
         : next == null
