@@ -89,21 +89,25 @@ class PlayerService extends ChangeNotifier {
   /// device someone is sitting in front of rather than an empty list.
   Future<void> refreshAudioDevices() => _route.refresh();
 
-  /// True while a device the user has blocked is connected, when the
-  /// media session says nothing about what is playing. A car's screen
-  /// reads that session and there is only the one, so the notification
-  /// and the lock screen go blank with it.
-  bool get hiddenFromDevice => _route.blockedDeviceHere;
+  /// True while a device the user has blocked is connected. Its keys
+  /// start nothing then, however long it has been there.
+  bool get blockedDeviceHere => _route.blockedDeviceHere;
 
-  /// True when there is no session at all for the device to see: it is
-  /// connected and the user has not started anything since it came.
+  /// True while the media session says nothing about what is loaded: a
+  /// blocked device is connected and the user has not started anything
+  /// since it came. Once they have, it shows what they chose to play. A
+  /// car's screen reads that session and there is only the one, so the
+  /// notification and the lock screen go blank with it.
+  bool get hiddenFromDevice => blockedDeviceHere && !_startedWithDevice;
+
+  /// True when there is no session at all for the device to see: hidden,
+  /// and nothing playing.
   ///
   /// Not simply "not playing". Between one item and the next nothing is
   /// playing for as long as the next one takes to find, and leaving then
   /// would drop the foreground service in the middle of a drive, with no
   /// way back to it from the background.
-  bool get withdrawnFromDevice =>
-      hiddenFromDevice && !playing && !_startedWithDevice;
+  bool get withdrawnFromDevice => hiddenFromDevice && !playing;
 
   /// Whether playback has been started since the blocked device came, or
   /// was already running when it did.
@@ -1255,7 +1259,7 @@ class PlayerService extends ChangeNotifier {
         return;
       }
     }
-    if (hiddenFromDevice) _startedWithDevice = true;
+    if (blockedDeviceHere) _startedWithDevice = true;
     _setFinish(_Finish.none);
     _pausedByInterruption = false;
     await _focus.take();
@@ -1321,7 +1325,7 @@ class PlayerService extends ChangeNotifier {
   }
 
   Future<void> _resumeAfterUnplug() async {
-    if (_current == null || _playing || hiddenFromDevice) return;
+    if (_current == null || _playing || blockedDeviceHere) return;
     // Through [play] rather than the player directly, so the focus is
     // asked for again: it may well have gone to another app during the
     // silence.

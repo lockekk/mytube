@@ -121,7 +121,7 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
   /// player it is one more way for a blocked device to start playback.
   /// While something is playing it only moves what the user started.
   bool get _refusesSkip {
-    if (!_player.hiddenFromDevice || _player.playing) return false;
+    if (!_player.blockedDeviceHere || _player.playing) return false;
     DebugLogger.log(_tag, 'refused a skip while a blocked device is here');
     return true;
   }
@@ -135,7 +135,8 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
   void _publish() {
     // An ended item is still loaded, but not something to offer: see
     // [PlayerService.ended].
-    // Nor is anything, to a device the user has blocked.
+    // Nor is anything, to a device the user has blocked, until the user
+    // starts something themselves.
     final hidden = _player.hiddenFromDevice;
     final item = _player.ended || hidden ? null : _player.current;
 

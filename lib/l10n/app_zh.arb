@@ -143,7 +143,7 @@
   "noneBlocked": "所有设备都可以自动播放",
   "blockedDevices": "禁止自动播放：{names}",
   "bluetoothDevices": "蓝牙设备",
-  "bluetoothExplainer": "勾选的设备连接期间，只有在手机上点击播放才会开始播放，设备屏幕也不会显示播放内容。它仍可以暂停或切换你已开始播放的内容。",
+  "bluetoothExplainer": "勾选的设备连接期间，只有在手机上点击播放才会开始播放，在此之前设备屏幕也不会显示播放内容。它仍可以暂停或切换你已开始播放的内容。",
   "bluetoothListUnreadable": "MyTube 无法读取已配对设备列表，只能列出连接过的设备。在 MyTube 运行时连接一次该设备，它就会出现在这里。",
   "bluetoothNonePaired": "这部手机没有配对任何蓝牙音频设备。",
   "sectionDownloader": "下载器",

@@ -254,7 +254,8 @@ class SettingsService extends ChangeNotifier {
 
   /// Devices that may not start playback or see what is playing. While
   /// one is connected media keys cannot start anything, playback is never
-  /// resumed for it, and the media session shows nothing. A car stereo
+  /// resumed for it, and the media session shows nothing until the user
+  /// starts playback themselves. A car stereo
   /// that announces itself by pressing play is the case this is for.
   Set<String> get audioDevicesBlocked => _audioDevicesBlocked;
 
