@@ -203,6 +203,95 @@ run_ios() {
         --use-application-binary build/ios/iphoneos/Runner.app
 }
 
+# Installs the dmg in build/outputs into /Applications the way a user would
+# get it: mounted, and the app copied out of it. The app's data lives in
+# ~/Library, not in the bundle, so replacing the bundle keeps the queue and
+# the downloads.
+install_macos_dmg() {
+    local dmg="$OUTPUT_DIR/MyTube_${VERSION}_macos_arm64.dmg"
+    local dest="/Applications/MyTube.app"
+    if [ ! -f "$dmg" ]; then
+        echo "Error: $dmg not found."
+        return 1
+    fi
+
+    # A running copy keeps its old code mapped and would be replaced
+    # under its feet, so ask it to quit and wait for it to go.
+    if pgrep -ixq mytube; then
+        echo "Quitting the running MyTube..."
+        osascript -e 'quit app "MyTube"' >/dev/null 2>&1
+        local i
+        for i in $(seq 1 20); do
+            pgrep -ixq mytube || break
+            sleep 0.5
+        done
+        if pgrep -ixq mytube; then
+            echo "MyTube is still running. Quit it and run this again."
+            return 1
+        fi
+    fi
+
+    local mnt
+    mnt=$(mktemp -d)
+    echo "Mounting $dmg..."
+    if ! hdiutil attach -nobrowse -readonly -noautoopen -quiet -mountpoint "$mnt" "$dmg"; then
+        rmdir "$mnt"
+        echo "Could not mount $dmg."
+        return 1
+    fi
+
+    # Copied next to the old one first and swapped in after, so a failed
+    # copy leaves the installed app as it was. ditto, as in create_dmg.sh,
+    # to keep the framework symlinks and the signature intact.
+    local status=0
+    rm -rf "$dest.new"
+    if ditto "$mnt/MyTube.app" "$dest.new"; then
+        rm -rf "$dest" && mv "$dest.new" "$dest" || status=1
+    else
+        rm -rf "$dest.new"
+        status=1
+    fi
+    hdiutil detach -quiet "$mnt" || hdiutil detach -force -quiet "$mnt"
+    rmdir "$mnt" 2>/dev/null
+
+    if [ "$status" -ne 0 ]; then
+        echo "Install into /Applications failed."
+        return 1
+    fi
+    echo "Installed $dest ($VERSION). Launching..."
+    open "$dest"
+}
+
+# Installs the deb in build/outputs with dpkg, the way a user would. dpkg
+# rather than `apt install ./file.deb`: it also reinstalls a build with
+# the same version number, which apt skips as already installed. The app's
+# data lives in the home folder, so the queue and downloads are kept.
+install_linux_deb() {
+    local deb="$OUTPUT_DIR/MyTube_${VERSION}_linux_x64.deb"
+    if [ ! -f "$deb" ]; then
+        echo "Error: $deb not found."
+        return 1
+    fi
+    # There is no polite way to ask a Linux app to quit, and killing it
+    # could cut off a download midway, so leave closing it to the user.
+    if pgrep -x mytube >/dev/null; then
+        echo "MyTube is running. Close it and run this again."
+        return 1
+    fi
+    echo "Installing $deb (needs sudo)..."
+    if ! sudo dpkg -i "$deb"; then
+        # Usually a missing dependency: dpkg leaves the package unpacked
+        # but unconfigured, and apt fetches what it needs.
+        echo "dpkg could not finish; letting apt fetch the dependencies..."
+        sudo apt-get install -f -y || { echo "Install failed."; return 1; }
+    fi
+    echo "Installed mytube ($VERSION)."
+    if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        echo "Launching..."
+        setsid mytube >/dev/null 2>&1 < /dev/null &
+    fi
+}
+
 format_duration() {
     local elapsed="$1"
     local minutes=$((elapsed / 60))
@@ -217,9 +306,9 @@ is_timed_input() {
         1|"run"|"release"|\
         1r|"release-clean"|"final"|\
         3|"android"|\
-        4|"linux"|"appimage"|"deb"|\
+        4|"linux"|"appimage"|"deb"|"install-deb"|\
         6|"apk"|\
-        7|"dmg"|"macos-build"|\
+        7|"macos"|"dmg"|"macos-build"|"install-dmg"|"mac-install"|\
         9|"ios"|"ios-ipa"|"ipa"|\
         10|"dry"|"dry-build")
             return 0
@@ -403,6 +492,7 @@ process_input() {
             fi
             echo "1) Build DEB package"
             echo "2) Build AppImage"
+            echo "3) Build DEB package & install it"
             read -p "Select Linux package: " linux_choice
             case "$linux_choice" in
                 1)
@@ -410,6 +500,9 @@ process_input() {
                     ;;
                 2)
                     process_input "appimage" || return 1
+                    ;;
+                3)
+                    process_input "install-deb" || return 1
                     ;;
                 *)
                     echo "Invalid Linux selection: $linux_choice"
@@ -425,6 +518,10 @@ process_input() {
             build_linux_release || return 1
             scripts/create_appimage.sh || return 1
             finalize_artifact "build_appimage/MyTube-${VERSION}-$(uname -m).AppImage" linux AppImage x64 || return 1
+            ;;
+        "install-deb")
+            process_input "deb" || return 1
+            install_linux_deb || return 1
             ;;
         "deb")
             if [ "$os_name" = "Darwin" ]; then
@@ -444,7 +541,33 @@ process_input() {
             fi
             finalize_artifact build/app/outputs/flutter-apk/app-release.apk android apk arm64 || return 1
             ;;
-        7|"dmg"|"macos-build")
+        7|"macos")
+            echo "--- MACOS ---"
+            if [ "$os_name" != "Darwin" ]; then
+                echo "Error: macOS builds only supported on macOS."
+                return 1
+            fi
+            echo "1) Build DMG"
+            echo "2) Build DMG & install it to /Applications"
+            read -p "Select macOS task: " macos_choice
+            case "$macos_choice" in
+                1)
+                    process_input "dmg" || return 1
+                    ;;
+                2)
+                    process_input "install-dmg" || return 1
+                    ;;
+                *)
+                    echo "Invalid macOS selection: $macos_choice"
+                    return 1
+                    ;;
+            esac
+            ;;
+        "install-dmg"|"mac-install")
+            process_input "dmg" || return 1
+            install_macos_dmg || return 1
+            ;;
+        "dmg"|"macos-build")
             if [ "$os_name" != "Darwin" ]; then
                 echo "Error: DMG generation only supported on macOS."
                 return 1
@@ -631,8 +754,8 @@ while true; do
     echo "  1r) Build & Run (Release, final-user, quiet)"
     echo "  2)  Clean (flutter clean & pub get)"
     echo "  3)  Android (Install via adb / APK / logs)"
-    echo "  4)  Linux (DEB / AppImage)"
-    echo "  7)  DMG (macOS)"
+    echo "  4)  Linux (DEB / AppImage / install DEB)"
+    echo "  7)  macOS (DMG / install to /Applications)"
     echo "  9)  iOS (Run / ad hoc IPA / log)"
     echo "  10) Dry Build (Release)"
     echo "  q)  Quit"
