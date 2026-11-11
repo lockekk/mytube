@@ -10,6 +10,7 @@ import '../../services/core/app_services.dart';
 import '../../services/core/debug_logger.dart';
 import '../../services/core/network_policy.dart';
 import '../../services/core/settings_service.dart';
+import '../../services/playback/dnd.dart';
 import '../../services/playback/paired_devices.dart';
 import '../../services/storage/storage_service.dart';
 import '../../services/ytdlp/ytdlp_errors.dart';
@@ -38,10 +39,30 @@ class _SettingsPageState extends State<SettingsPage> {
   int? _mediaBytes;
   bool _busy = false;
 
+  /// Whether this phone can be put into Do Not Disturb by the app.
+  /// False until the platform has answered, so the rows never flash up
+  /// and vanish.
+  bool _dndSupported = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _refresh());
+    unawaited(Dnd.supported().then((supported) {
+      if (mounted && supported) setState(() => _dndSupported = true);
+    }));
+  }
+
+  /// Switches one of the Do Not Disturb settings, sending the user to
+  /// give the access first if turning it on needs that. Left off when
+  /// they come back without having given it: a switch that says on and
+  /// does nothing is worse than one that will not move.
+  Future<void> _setDnd(Future<void> Function(bool) set, bool value) async {
+    if (value && !await Dnd.ensureAccess()) {
+      _toast(L10n.current.dndAccessRefused);
+      return;
+    }
+    await set(value);
   }
 
   AppServices get _services => ServicesScope.of(context);
@@ -342,6 +363,31 @@ class _SettingsPageState extends State<SettingsPage> {
               trailing: const Icon(LucideIcons.chevronRight, size: 18),
               onTap: _pickBlockedDevices,
             ),
+
+            if (_dndSupported) ...[
+              _SectionHeader(l10n.sectionDoNotDisturb),
+              _SettingSwitch(
+                value: settings.dndOnSleepTimer,
+                onChanged: (v) => _setDnd(settings.setDndOnSleepTimer, v),
+                title: l10n.dndOnSleepTimer,
+              ),
+              _SettingSwitch(
+                value: settings.dndOnScreenOffPlayback,
+                onChanged: (v) =>
+                    _setDnd(settings.setDndOnScreenOffPlayback, v),
+                title: l10n.dndOnScreenOffPlayback,
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                    AppTheme.gutter, 0, AppTheme.gutter, 8),
+                child: Text(
+                  l10n.dndExplained,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                ),
+              ),
+            ],
 
             _SectionHeader(l10n.sectionAppearance),
             ListTile(title: Text(l10n.theme)),

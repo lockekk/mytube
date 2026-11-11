@@ -121,6 +121,13 @@ class MainActivity : AudioServiceActivity() {
             Log.e(TAG, "failed to register the download service bridge", e)
             null
         }
+        // Not kept, and not torn down with the activity: it watches the
+        // screen for as long as the process plays, activity or no.
+        try {
+            DndPlugin.attach(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        } catch (e: Throwable) {
+            Log.e(TAG, "failed to register the do-not-disturb bridge", e)
+        }
     }
 
     /**

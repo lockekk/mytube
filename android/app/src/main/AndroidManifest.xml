@@ -18,6 +18,11 @@
          Android 12, where it is granted on install. -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+    <!-- Do Not Disturb while asleep or listening with the screen off,
+         both off unless switched on in Settings. Declaring this is what
+         lists the app on the system's Do Not Disturb access page; the
+         user still has to allow it there. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>
 
     <!-- Reading a queue off a desktop screen as QR codes, only while the
          scan screen is open. The camera plugin also asks for the
@@ -78,6 +83,14 @@
                 <data android:scheme="https" android:host="youtube.com"/>
                 <data android:scheme="https" android:host="youtu.be"/>
                 <data android:scheme="https" android:host="music.youtube.com"/>
+            </intent-filter>
+            <!-- The app's Do Not Disturb mode names this activity as the
+                 place to configure it, and Android only accepts one that
+                 answers this. Tapping the mode in system settings opens
+                 the app. -->
+            <intent-filter>
+                <action android:name="android.app.action.AUTOMATIC_ZEN_RULE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
             </intent-filter>
         </activity>
 
