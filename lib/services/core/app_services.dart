@@ -169,7 +169,10 @@ class AppServices {
       ..onReady = player.adoptDownloadedFile
       // And a copy at another resolution landing, for the item playing.
       ..onFileReplaced =
-          ((item) => player.adoptDownloadedFile(item, replacing: true));
+          ((item) => player.adoptDownloadedFile(item, replacing: true))
+      // And before either, the picture of a download in progress, for the
+      // item being streamed: the real resolution, long before the file.
+      ..onPicture = player.offerGrowingPicture;
 
     // Arms the queue with the tier for the connection it is starting on,
     // before [queue.load] can fetch anything. Every later change —

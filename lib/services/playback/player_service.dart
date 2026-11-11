@@ -12,6 +12,7 @@ import '../core/debug_logger.dart';
 import '../core/settings_service.dart';
 import '../queue/download_manager.dart';
 import '../queue/queue_order.dart';
+import '../ytdlp/growing_picture.dart';
 import 'audio_focus.dart';
 import 'audio_route.dart';
 import 'loudness.dart';
@@ -38,6 +39,12 @@ class PlayerService extends ChangeNotifier {
         unawaited(_route.noteBluetooth(name, connected: connected)));
     unawaited(_route.watch());
   }
+
+  /// mpv's prefix for a file that is still being written, used for the
+  /// picture of a download in progress — see [offerGrowingPicture].
+  /// Reading into the fragment yt-dlp is part-way through writing, mpv
+  /// waits for the rest of it rather than taking half a frame.
+  static const _growing = 'appending://';
 
   final DownloadManager _queue;
 
@@ -262,10 +269,12 @@ class PlayerService extends ChangeNotifier {
   /// download be adopted anyway instead of the item sitting dead.
   _Source _source = _Source.none;
 
-  /// True when the item playing came from the network because its
-  /// download had not finished. Shown in the UI as a quiet marker, not
-  /// as a warning: it is the feature working, not a degraded state.
-  bool get isStreaming => _source == _Source.stream;
+  /// True when the item is playing before its download has finished:
+  /// streamed, or its picture read off the download in progress with the
+  /// sound still streamed. Shown in the UI as a quiet marker, not as a
+  /// warning: it is the feature working, not a degraded state.
+  bool get isStreaming =>
+      _source == _Source.stream || _source == _Source.partial;
 
   /// How long a stream gets to produce its first frame before it is
   /// written off.
@@ -561,6 +570,7 @@ class PlayerService extends ChangeNotifier {
       if (value > Duration.zero) _cancelStreamWatchdog();
       if (_behindSeek(value)) return;
       _position = value;
+      _watchPictureEdge(value);
       final item = _current;
       if (item != null && !_opening) {
         _queue.rememberPosition(item.id, value.inSeconds);
@@ -606,6 +616,7 @@ class PlayerService extends ChangeNotifier {
       _duration = value;
       _publish();
     }));
+    _subs.add(player.stream.buffer.listen((value) => _readTo = value));
     _subs.add(player.stream.completed.listen((done) {
       if (done) unawaited(_onCompleted());
     }));
@@ -762,6 +773,8 @@ class PlayerService extends ChangeNotifier {
     // With the item, not after the open: the session publishes as soon
     // as the item is current, and must not offer an ended one even once.
     _setFinish(finished ? _Finish.ended : _Finish.none);
+    // What a download said about its picture belongs to that item.
+    if (_current?.id != item.id) _forgetPicture();
     _current = item;
     _videoVisible = item.mode == PlaybackMode.video;
     _position = Duration.zero;
@@ -998,30 +1011,56 @@ class PlayerService extends ChangeNotifier {
     final path = item.filePath;
     if (path == null || !await File(path).exists()) return;
 
+    await _swapTo(
+      item,
+      uri: path,
+      source: _Source.file,
+      audio: item.audioPath,
+    );
+  }
+
+  /// Moves the item already loaded onto another copy of itself: the
+  /// file, the picture of the download in progress, or back to the
+  /// stream. Reports whether it got there.
+  ///
+  /// [uri] opens at [at], by default where playback is, and [audio] is
+  /// attached as its sound when the picture carries none of its own.
+  /// Whether it plays carries across, unless [play] says otherwise.
+  Future<bool> _swapTo(
+    QueueItem item, {
+    required String uri,
+    required _Source source,
+    Map<String, String>? headers,
+    String? audio,
+    Duration? at,
+    bool? play,
+  }) async {
     _cancelStreamWatchdog();
-    final at = _position;
-    // The file opens at [at], which already is wherever a seek in
-    // flight was heading; the stream it was sent to is going away.
+    // Wherever a seek in flight was heading, by default: the media it
+    // was sent to is going away.
+    final from = at ?? _position;
     _seekTarget = null;
     // A stream that never played still wants the file started: the user
     // asked for this item and has been staring at nothing since.
-    final wasPlaying = _playing || _source == _Source.none;
-    DebugLogger.log(_tag, 'swapping to the file at ${at.inSeconds}s');
+    final wasPlaying = play ?? (_playing || _source == _Source.none);
+    DebugLogger.log(
+        _tag, 'swapping to the ${source.name} at ${from.inSeconds}s');
 
     _opening = true;
     _openingInto = wasPlaying;
-    // As in [playItem]: the file about to be opened carries its own
-    // tracks, so what the stream was told means nothing to it.
+    // As in [playItem]: the media about to be opened carries its own
+    // tracks, so what the last one was told means nothing to it.
     _videoTrackOn = null;
     if (_foreground) _pictureParked = false;
     _pictureWidth = null;
     _pictureHeight = null;
-    _swapFrom = at;
+    _swapFrom = from;
     _swapClock = Stopwatch()..start();
     final clock = _swapClock!;
     var stopped = 0;
     var opened = 0;
     var tracked = 0;
+    var letGo = false;
     try {
       // Let go of the stream before opening the file, rather than
       // leaving open() to do it as its first act. Functionally the
@@ -1030,46 +1069,49 @@ class PlayerService extends ChangeNotifier {
       // a file off disk, and those are slow for entirely different
       // reasons.
       await player.stop();
+      letGo = true;
       stopped = clock.elapsedMilliseconds;
-      // The file is a different media, so it needs the gain set again
-      // before it loads — and by now the item may have one it did not
-      // have when the stream was opened.
+      // A different media, so it needs the gain set again before it
+      // loads — and by now the item may have one it did not have when
+      // the stream was opened.
       await _applyLoudness(item);
-      await player.open(Media(path, start: at), play: false);
+      await player.open(Media(uri, start: from, httpHeaders: headers),
+          play: false);
       opened = clock.elapsedMilliseconds;
       // The item only learns it is audio-only when the download lands,
       // so the track state that was right for the stream can be wrong
       // for the file. Re-applied against the item as it is now.
       _videoVisible = item.mode == PlaybackMode.video;
       await _applyVideoTrack();
-      final audioPath = item.audioPath;
-      if (audioPath != null) await _addAudioTrack(audioPath);
+      if (audio != null) await _addAudioTrack(audio);
       tracked = clock.elapsedMilliseconds;
-      _position = at;
-      _source = _Source.file;
-      // The track above was chosen while this was still a stream, which
-      // keeps its picture. A file can let it go, and while the app is
-      // off screen should — before the play below, so it costs nothing.
+      _position = from;
+      _source = source;
+      // The track above was chosen before [_source] said what this is.
+      // A file can let its picture go, and while the app is off screen
+      // should — before the play below, so it costs nothing.
       if (_pictureParked) await _applyVideoTrack();
     } catch (e) {
-      // The stream is still open and still playing, so the honest thing
-      // is to leave it alone and try again next time the item is opened.
-      DebugLogger.log(_tag, 'could not swap to the file: $e');
+      DebugLogger.log(_tag, 'could not swap to the ${source.name}: $e');
       _swapClock = null;
       _openingInto = null;
-      return;
+      // Past the stop, nothing is playing any more. Saying so is what
+      // lets the file still be adopted when it lands.
+      if (letGo) _source = _Source.none;
+      return false;
     } finally {
       _opening = false;
     }
 
     try {
-      if (wasPlaying) await play();
+      if (wasPlaying) await this.play();
     } finally {
       // As in [playItem]: a swap must never read as a pause.
       _openingInto = null;
     }
+    _jumpedAt = DateTime.now();
     // The picture is black from the open() above until mpv has decoded
-    // a frame of the new file, so every millisecond here is one the
+    // a frame of the new media, so every millisecond here is one the
     // user spends looking at nothing. Logged in its parts because they
     // are fixed by different things.
     DebugLogger.log(
@@ -1079,6 +1121,268 @@ class PlayerService extends ChangeNotifier {
         'track ${tracked - opened}ms, '
         'play ${clock.elapsedMilliseconds - tracked}ms)');
     _publish();
+    return true;
+  }
+
+  /// The latest word on the picture the current item's download is
+  /// writing, or null when there has been none since it was opened.
+  GrowingPicture? _picture;
+
+  /// The first word on [_picture] that the download's speed is measured
+  /// from. Restarted whenever the measurement stops meaning anything.
+  ({DateTime at, double fraction})? _pictureSince;
+
+  void _forgetPicture() {
+    _picture = null;
+    _pictureSince = null;
+  }
+
+  /// How far into the item the picture on disk reaches.
+  Duration get _pictureReach {
+    final picture = _picture;
+    if (picture == null) return Duration.zero;
+    return picture.complete ? _duration : _duration * picture.fraction;
+  }
+
+  /// How long the download has to be watched before its speed is
+  /// believed.
+  static const _pictureSampling = Duration(seconds: 3);
+
+  /// How far ahead of playback the picture on disk must reach for
+  /// playback to move onto it.
+  static const _pictureLead = Duration(seconds: 30);
+
+  /// How much faster than playback the picture must be arriving. Any
+  /// slower and playback catches up with the download and waits on it,
+  /// which is worse than the stream it left.
+  static const _pictureOutrun = 1.5;
+
+  /// The least time the merged file must still be away for moving onto
+  /// the picture to be worth it. Moving costs a moment of black, and
+  /// the file landing costs another; for the last few seconds of a
+  /// download the stream may as well stay.
+  static const _pictureWorth = Duration(seconds: 20);
+
+  /// How long the picture gets to show anything before it is given up
+  /// for the stream again.
+  static const _pictureGrace = Duration(seconds: 6);
+
+  /// How far into the item mpv has read the file it has open: its
+  /// `demuxer-cache-time`, which counts that file alone and not the
+  /// sound attached to it. On the picture of a download it stops at the
+  /// end of what was on disk when mpv opened it.
+  Duration _readTo = Duration.zero;
+
+  /// When playback last jumped — a swap or a seek — before which
+  /// [_readTo] may still describe where it was.
+  DateTime _jumpedAt = DateTime(0);
+
+  /// How long after a jump [_readTo] is not believed.
+  static const _readToSettle = Duration(seconds: 3);
+
+  /// How close playback may come to the end of the picture mpv has
+  /// before it is opened again further along.
+  static const _pictureEdge = Duration(seconds: 3);
+
+  /// Opens the picture of the download again, further along, as playback
+  /// comes to the end of what mpv has of it — or goes back to the stream
+  /// when the download has not got far enough ahead.
+  ///
+  /// mpv cannot follow a growing MP4 by itself. FFmpeg indexes the
+  /// fragments that exist as it opens the file and takes the last of
+  /// them for the end. Told to skip the index it does follow the file,
+  /// but can no longer seek in it: opening 3 minutes in took 2 seconds
+  /// of reading from the start, and 40 minutes into a long video would
+  /// take far longer. Opened afresh it takes 60 milliseconds anywhere. So
+  /// the picture is opened again, each time with the download further
+  /// ahead: at three times playback speed, 30 seconds of picture
+  /// becomes 90, then 270.
+  ///
+  /// Not left to run out, either. The sound is a file of its own and
+  /// plays on past the end of the picture with the last frame frozen
+  /// over it, to the end of the item: measured, a download stopped at
+  /// 202s of 281s played 79 seconds of a still picture and then counted
+  /// as finished.
+  void _watchPictureEdge(Duration position) {
+    if (_source != _Source.partial || _opening) return;
+    final now = DateTime.now();
+    if (now.difference(_jumpedAt) < _readToSettle ||
+        now.difference(_seekSentAt) < _readToSettle) {
+      return;
+    }
+    if (_readTo - position > _pictureEdge) return;
+    // The end of the item, not of the picture.
+    if (_duration - _readTo <= _endSlack) return;
+    final item = _current;
+    if (item == null) return;
+    // Marked at once, so the reports that arrive while the next media
+    // opens do not ask again.
+    _jumpedAt = now;
+    unawaited(_movePictureOn(item, position,
+        why: 'the picture mpv has ends at ${_readTo.inSeconds}s'));
+  }
+
+  /// Opens the picture again at [at] if the download has enough of it
+  /// past there, and otherwise goes back to the stream.
+  Future<void> _movePictureOn(
+    QueueItem item,
+    Duration at, {
+    required String why,
+  }) async {
+    final picture = _picture;
+    final preview = item.preview;
+    if (picture != null &&
+        (picture.complete || _pictureReach - at >= _pictureLead) &&
+        preview != null &&
+        preview.isFresh &&
+        File(picture.path).existsSync()) {
+      DebugLogger.log(_tag,
+          '$why; opening the picture again, on disk to ${_pictureReach.inSeconds}s');
+      await _adoptGrowingPicture(item, picture, at: at);
+      return;
+    }
+    await _backToStream(item, at, why: why);
+  }
+
+  /// Told by the queue how the picture of [item]'s download is coming
+  /// along, on every progress report.
+  ///
+  /// The stream is a low-resolution stopgap — 360p, as YouTube serves
+  /// it — while the download is the real picture, most of it on disk
+  /// long before the merged file is ready: the sound still has to be
+  /// fetched and the two put together. So while the user is watching a
+  /// stream, playback moves onto the picture as it downloads, keeping
+  /// the stream's sound, once the picture is far enough ahead to stay
+  /// ahead. The merged file still replaces it when it lands, as it
+  /// replaces a stream.
+  void offerGrowingPicture(QueueItem item, GrowingPicture picture) {
+    if (_current?.id != item.id) return;
+    final now = DateTime.now();
+    final last = _picture;
+    if (_pictureSince == null ||
+        last == null ||
+        picture.fraction < last.fraction) {
+      _pictureSince = (at: now, fraction: picture.fraction);
+    }
+    _picture = picture;
+    if (!_pictureWorthOpening(item, picture, now)) return;
+    unawaited(_adoptGrowingPicture(item, picture));
+  }
+
+  bool _pictureWorthOpening(
+    QueueItem item,
+    GrowingPicture picture,
+    DateTime now,
+  ) {
+    // A file mpv holds open cannot be renamed on Windows, and yt-dlp
+    // renames the picture when it finishes: the download would fail.
+    if (Platform.isWindows) return false;
+    if (_source != _Source.stream || _opening || !_playing) return false;
+    // Only for someone watching. Moving costs the sound a moment too,
+    // and a picture nobody can see is not worth it.
+    if (!_foreground || !videoVisible) return false;
+    if (picture.complete || _duration <= Duration.zero) return false;
+    final preview = item.preview;
+    if (preview == null || !preview.isFresh) return false;
+
+    final since = _pictureSince;
+    if (since == null) return false;
+    final waited = now.difference(since.at);
+    if (waited < _pictureSampling) return false;
+    // Of the picture's bytes, per second.
+    final rate = (picture.fraction - since.fraction) /
+        (waited.inMilliseconds / 1000);
+    if (rate <= 0) return false;
+    // Seconds of picture arriving per second of playback.
+    final speed = rate * _duration.inMilliseconds / 1000;
+    final lead = _pictureReach - _position;
+    final left = Duration(
+        milliseconds: ((1 - picture.fraction) / rate * 1000).round());
+    if (speed < _pictureOutrun || lead < _pictureLead || left < _pictureWorth) {
+      return false;
+    }
+    if (!File(picture.path).existsSync()) return false;
+    DebugLogger.log(
+        _tag,
+        'picture on disk to ${_pictureReach.inSeconds}s of '
+        '${_duration.inSeconds}s, arriving at ${speed.toStringAsFixed(1)}x, '
+        'done in about ${left.inSeconds}s');
+    return true;
+  }
+
+  /// Moves playback onto [picture] at [at], from the stream or from an
+  /// earlier opening of the same picture, keeping the stream's sound:
+  /// the URL that carries it, which is the stream itself when that is
+  /// one file with both.
+  Future<void> _adoptGrowingPicture(
+    QueueItem item,
+    GrowingPicture picture, {
+    Duration? at,
+  }) async {
+    final preview = item.preview!;
+    final moved = await _swapTo(
+      item,
+      // A finished picture is a file like any other, with an end to it.
+      uri: picture.complete ? picture.path : '$_growing${picture.path}',
+      source: _Source.partial,
+      at: at,
+      // Not for the file: they are what media_kit sets for whatever it
+      // fetches next, which is the sound attached below.
+      headers: preview.headers,
+      audio: preview.audioUrl ?? preview.url,
+    );
+    if (!moved) {
+      // Unless it failed before the stream was let go, which leaves the
+      // stream playing on.
+      if (_source != _Source.stream) {
+        await _backToStream(item, _position,
+            why: 'the picture would not open');
+      }
+      return;
+    }
+    // Nothing from it in time means it is not going to play. Reusing the
+    // stream's timer means the first position report stands it down.
+    _streamWatchdog = Timer(_pictureGrace, () {
+      _streamWatchdog = null;
+      if (_source != _Source.partial || _current?.id != item.id) return;
+      unawaited(_backToStream(item, _position,
+          why: 'the picture showed nothing in ${_pictureGrace.inSeconds}s'));
+    });
+  }
+
+  /// Leaves the picture of the download for the stream again, at [at]:
+  /// a seek past the end of the picture on disk, or the end reached.
+  ///
+  /// With no stream to go to, the item waits for its file, as one whose
+  /// stream came to nothing does.
+  Future<void> _backToStream(
+    QueueItem item,
+    Duration at, {
+    required String why,
+    bool? play,
+  }) async {
+    // The speed that brought playback onto the picture is not to be
+    // trusted with bringing it back.
+    _pictureSince = null;
+    final preview = item.preview;
+    if (preview == null || !preview.isFresh) {
+      DebugLogger.log(_tag, '$why; waiting for the file');
+      _source = _Source.none;
+      _publish();
+      return;
+    }
+    DebugLogger.log(_tag, '$why; back to the stream at ${at.inSeconds}s');
+    final resume = play ?? (_playing || _source == _Source.none);
+    final moved = await _swapTo(
+      item,
+      uri: preview.url,
+      source: _Source.stream,
+      headers: preview.headers,
+      audio: preview.audioUrl,
+      at: at,
+      play: resume,
+    );
+    if (moved && resume) _armStreamWatchdog(item);
   }
 
   /// Turns the video stream on or off for the item already loaded.
@@ -1336,6 +1640,19 @@ class PlayerService extends ChangeNotifier {
     final clamped = to < Duration.zero
         ? Duration.zero
         : (_duration > Duration.zero && to > _duration ? _duration : to);
+    // Past what mpv has of the picture of a download, it has nothing to
+    // seek to: the picture is opened again there, or the stream takes
+    // over if the download has not got that far.
+    final item = _current;
+    if (item != null && _source == _Source.partial && clamped > _readTo) {
+      _position = clamped;
+      _jumpedAt = DateTime.now();
+      notifyListeners();
+      await _movePictureOn(item, clamped,
+          why: 'seek to ${clamped.inSeconds}s, past what mpv has of the '
+              'picture (${_readTo.inSeconds}s)');
+      return;
+    }
     // Taken as done before the player has caught up, so a skip straight
     // after this one adds to it rather than repeating it, and the
     // scrubber moves on the tap rather than when mpv gets there.
@@ -1409,6 +1726,7 @@ class PlayerService extends ChangeNotifier {
     _current = null;
     _setFinish(_Finish.none);
     _source = _Source.none;
+    _forgetPicture();
     _cancelStreamWatchdog();
     _videoVisible = true;
     _videoTrackOn = null;
@@ -1491,8 +1809,23 @@ class PlayerService extends ChangeNotifier {
     });
   }
 
+  /// How far from the end playback may stop and still have finished.
+  static const _endSlack = Duration(seconds: 5);
+
   Future<void> _onCompleted() async {
     final item = _current;
+    // The end of the picture on disk, not of the item: the download fell
+    // behind, or stopped. Played on from the stream rather than taken
+    // for the end, which would have moved on to the next item.
+    if (item != null &&
+        _source == _Source.partial &&
+        !(_picture?.complete ?? false) &&
+        _duration - _position > _endSlack) {
+      await _backToStream(item, _position,
+          why: 'the picture on disk ran out at ${_position.inSeconds}s',
+          play: true);
+      return;
+    }
     if (item != null) _queue.rememberPosition(item.id, 0);
 
     final sleepHere = stopAtItemEnd?.call() ?? false;
@@ -1594,6 +1927,7 @@ class PlayerService extends ChangeNotifier {
     _current = null;
     _setFinish(_Finish.none);
     _source = _Source.none;
+    _forgetPicture();
     _cancelStreamWatchdog();
     _videoTrackOn = null;
     onCurrentChanged?.call(null);
@@ -1647,6 +1981,10 @@ enum _Source {
 
   /// A network stream, because the file was not there yet.
   stream,
+
+  /// The picture of the download still in progress, read as it grows,
+  /// with the stream's sound. See [PlayerService.offerGrowingPicture].
+  partial,
 }
 
 /// How much of the queue is left to play, and whether that figure is

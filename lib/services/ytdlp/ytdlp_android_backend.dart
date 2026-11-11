@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../l10n/l10n.dart';
 import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
+import 'growing_picture.dart';
 import 'merged_progress.dart';
 import 'playlist_probe.dart';
 import 'resolution_probe.dart';
@@ -200,15 +201,22 @@ class YtdlpAndroidBackend implements YtdlpBackend {
     // lands — the rarer case, and it only ever reads as fast.
     final merged =
         MergedProgress(passes: mode == PlaybackMode.audio ? 1 : 2);
+    final picture = PictureWatch();
 
     final sub = _events$
         .where((e) => e['id'] == requestId)
         .listen((e) {
       final pct = (e['progress'] as num?)?.toDouble();
+      // The native side reports -1 before a total size is known, and for
+      // every line that is not a percentage.
+      final fraction = (pct == null || pct < 0) ? null : pct / 100;
+      final line = e['line'] as String?;
+      if (line != null) picture.line(line);
+      picture.progress(fraction);
       onProgress?.call(YtdlpProgress(
-        // The native side reports -1 before a total size is known.
-        fraction: merged.add((pct == null || pct < 0) ? null : pct / 100),
-        line: e['line'] as String?,
+        fraction: merged.add(fraction),
+        line: line,
+        picture: picture.current,
       ));
     });
 

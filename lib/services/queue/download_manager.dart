@@ -242,6 +242,11 @@ class DownloadManager extends ChangeNotifier {
   /// deleted once this returns.
   Future<void> Function(QueueItem item)? onFileReplaced;
 
+  /// Called on every progress report of a download that is fetching a
+  /// picture of its own, so a player streaming that item can move onto
+  /// the picture before the merged file exists.
+  void Function(QueueItem item, GrowingPicture picture)? onPicture;
+
   /// Whether a picture size may be checked for or fetched right now. Set
   /// by the owner from the connection: a size is hundreds of megabytes,
   /// and not something to spend a data plan on.
@@ -1182,6 +1187,8 @@ class DownloadManager extends ChangeNotifier {
         if (_currentItemId != item.id) return;
         if (progress.fraction != null) item.progress = progress.fraction!;
         _notify();
+        final picture = progress.picture;
+        if (picture != null && !restarted()) onPicture?.call(item, picture);
       },
     );
     _current = download;

@@ -8,6 +8,7 @@ import '../../l10n/l10n.dart';
 import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
 import 'desktop_tools.dart';
+import 'growing_picture.dart';
 import 'merged_progress.dart';
 import 'playlist_probe.dart';
 import 'resolution_probe.dart';
@@ -91,6 +92,7 @@ class YtdlpProcessBackend implements YtdlpBackend {
       final merged = MergedProgress(
         passes: mode == PlaybackMode.audio || tools.ffmpegPath == null ? 1 : 2,
       );
+      final picture = PictureWatch();
 
       final argv = [...tools.jsRuntimeArgs, ...args];
       DebugLogger.log(_tag, 'start: $bin ${argv.join(' ')}');
@@ -130,14 +132,18 @@ class YtdlpProcessBackend implements YtdlpBackend {
         final pm = _percentRe.firstMatch(trimmed);
         if (pm != null) {
           final pct = double.tryParse(pm.group(1)!);
+          final fraction = pct == null ? null : pct / 100;
+          picture.progress(fraction);
           onProgress?.call(YtdlpProgress(
-            fraction: merged.add(pct == null ? null : pct / 100),
+            fraction: merged.add(fraction),
             line: trimmed,
+            picture: picture.current,
           ));
           return;
         }
         final dm = _destinationRe.firstMatch(trimmed);
         if (dm != null) {
+          picture.line(trimmed);
           destinationPath = dm.group(1)!.trim();
           written.add(destinationPath!);
           return;

@@ -1,4 +1,7 @@
 import '../../models/queue_item.dart';
+import 'growing_picture.dart';
+
+export 'growing_picture.dart' show GrowingPicture;
 
 /// How much to spend, in bytes, on a download.
 ///
@@ -164,7 +167,11 @@ class YtdlpProgress {
   /// yt-dlp's own status line, shown verbatim under the tile.
   final String? line;
 
-  const YtdlpProgress({this.fraction, this.line});
+  /// The picture of a merged video download, while it is being written
+  /// and after. Null for a download that has none of its own.
+  final GrowingPicture? picture;
+
+  const YtdlpProgress({this.fraction, this.line, this.picture});
 }
 
 class YtdlpResult {
