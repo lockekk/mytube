@@ -20,7 +20,7 @@ fi
 # .github/workflows/ci.yml and release.yml); upgrade by bumping all three
 # together. Warn at startup so a mismatched SDK is obvious before a long
 # build fails deep in compilation.
-EXPECTED_FLUTTER_VERSION="3.47.7"
+EXPECTED_FLUTTER_VERSION="3.47.8"
 
 check_flutter_version() {
     local detected

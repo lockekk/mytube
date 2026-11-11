@@ -13,7 +13,7 @@ concurrency:
 
 env:
   # Pinned to the version the project is developed against.
-  FLUTTER_VERSION: '3.47.7'
+  FLUTTER_VERSION: '3.47.8'
 
 jobs:
   analyze-and-test:
