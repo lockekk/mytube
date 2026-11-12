@@ -18,10 +18,10 @@
          Android 12, where it is granted on install. -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
-    <!-- Do Not Disturb while asleep or listening with the screen off,
-         both off unless switched on in Settings. Declaring this is what
-         lists the app on the system's Do Not Disturb access page; the
-         user still has to allow it there. -->
+    <!-- Do Not Disturb, from the button on the main screen. Declaring
+         this is what lists the app on the system's Do Not Disturb access
+         page; the user still has to allow it there, and is sent there
+         the first time they tap the button. -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>
 
     <!-- Reading a queue off a desktop screen as QR codes, only while the

@@ -49,10 +49,6 @@ class SleepTimer extends ChangeNotifier {
   /// else outlives the process to say what was set last night.
   void Function(String event)? onEvent;
 
-  /// Called when a timer has done what it was set for and playback has
-  /// stopped because of it. Not when it is cancelled or replaced.
-  void Function()? onSpent;
-
   /// How long before a countdown runs out the sound starts to fall away.
   /// A cut from playing to nothing is exactly the kind of change
   /// that wakes someone who has only just dropped off.
@@ -148,7 +144,6 @@ class SleepTimer extends ChangeNotifier {
     onEvent?.call('timer ran out');
     _clear();
     notifyListeners();
-    onSpent?.call();
     _setLevel(0);
     try {
       await _onFire();
@@ -202,7 +197,6 @@ class SleepTimer extends ChangeNotifier {
     if (_mode == SleepMode.off) return;
     onEvent?.call('timer used up');
     _reset();
-    onSpent?.call();
   }
 
   void cancel() {

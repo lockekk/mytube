@@ -1,17 +1,12 @@
 package com.mytube.app
 
 import android.app.AutomaticZenRule
-import android.app.KeyguardManager
 import android.app.NotificationManager
-import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
-import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.Condition
 import android.service.notification.ZenPolicy
@@ -20,15 +15,8 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * Do Not Disturb while the user is asleep or listening with the screen
- * off.
- *
- * Dart decides *whether* the phone should go quiet -- a sleep timer is
- * set, or something is playing -- and says so through [arm]. This decides
- * *when*: the screen going off starts it and the phone being unlocked
- * ends it. Not the screen coming on. A screen lights for a lifted phone,
- * a look at the clock at 3am, a call that was let through; ending there
- * would deliver the whole night's notifications at the first of them.
+ * Do Not Disturb, switched on and off from the button on the main
+ * screen.
  *
  * It is a mode of the app's own, not the system's switch. Android lets an
  * app register a rule that shows up in the Do Not Disturb settings under
@@ -37,11 +25,11 @@ import io.flutter.plugin.common.MethodChannel
  * repeat callers get through: a sleeper has to be woken by their alarm,
  * the app has to be heard, and someone calling twice means it.
  *
- * Lives as long as the process rather than the activity. Playback goes
- * on after the activity is swiped away, and the screen going off then
- * still has to count. Needs Android 10, where a rule can carry a policy
- * of its own; before that it would borrow whatever the user's priority
- * mode allows, which may not include media.
+ * Stays on until the user turns it off, here or in system settings: it
+ * is theirs, and a process killed overnight is no reason to end it.
+ * Needs Android 10, where a rule can carry a policy of its own; before
+ * that it would borrow whatever the user's priority mode allows, which
+ * may not include media.
  */
 class DndPlugin private constructor(
     private val context: Context,
@@ -56,17 +44,18 @@ class DndPlugin private constructor(
         /** Names the rule's condition; never opened. */
         private val CONDITION: Uri = Uri.parse("condition://com.mytube.app/asleep")
 
+        /** Where [KEY_ON] is kept. */
+        private const val PREFS = "mytube_dnd"
+
         /**
-         * Longest the mode is left on with the phone still locked. Past
-         * this a lit screen ends it: a night is over by then, and a rule
-         * nobody is going to unlock their way out of should not hold the
-         * day's notifications too.
+         * This app turned the mode on and has not turned it off since.
+         * Before Android 15 a rule's state cannot be read back, so this
+         * is half of how [active] is told.
          */
-        private const val LIMIT_MS = 12L * 60 * 60 * 1000
+        private const val KEY_ON = "on"
 
         private val SUPPORTED = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
-        private var instance: DndPlugin? = null
         private var boundTo: BinaryMessenger? = null
 
         /**
@@ -77,51 +66,14 @@ class DndPlugin private constructor(
         fun attach(context: Context, messenger: BinaryMessenger) {
             if (boundTo === messenger) return
             boundTo = messenger
-            instance = DndPlugin(context.applicationContext, messenger)
+            DndPlugin(context.applicationContext, messenger)
         }
     }
 
     private val channel = MethodChannel(messenger, CHANNEL)
     private val notifications =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-
-    /** Dart wants the phone quiet for as long as this holds. */
-    private var armed = false
-
-    /**
-     * Quiet is owed once, at the next screen-off. A sleep timer that
-     * stops a video leaves the screen on behind it -- the app was holding
-     * it awake -- so by the time the screen goes off nothing is [armed]
-     * any more, and that is exactly the night this is for.
-     */
-    private var pending = false
-
-    /** When this process turned the mode on, or null if it has not. */
-    private var activeSince: Long? = null
-
-    private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            when (intent.action) {
-                Intent.ACTION_SCREEN_OFF -> {
-                    if (armed || pending) setActive(true)
-                    pending = false
-                }
-
-                Intent.ACTION_USER_PRESENT -> awake()
-
-                Intent.ACTION_SCREEN_ON -> {
-                    // A phone with no lock screen never says the user is
-                    // present; its screen coming on is all there is.
-                    if (!locked()) {
-                        awake()
-                    } else if (expired()) {
-                        Log.i(TAG, "on for too long; ending")
-                        setActive(false)
-                    }
-                }
-            }
-        }
-    }
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     init {
         channel.setMethodCallHandler { call, result ->
@@ -129,34 +81,10 @@ class DndPlugin private constructor(
                 "supported" -> result.success(SUPPORTED)
                 "granted" -> result.success(granted())
                 "requestAccess" -> result.success(requestAccess())
-                "arm" -> {
-                    arm(call.arguments == true)
-                    result.success(null)
-                }
-
-                "armOnce" -> {
-                    armOnce()
-                    result.success(null)
-                }
-
+                "active" -> result.success(active())
+                "setActive" -> result.success(setActive(call.arguments == true))
                 else -> result.notImplemented()
             }
-        }
-        if (SUPPORTED) {
-            val filter = IntentFilter().apply {
-                addAction(Intent.ACTION_SCREEN_OFF)
-                addAction(Intent.ACTION_SCREEN_ON)
-                addAction(Intent.ACTION_USER_PRESENT)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                context.registerReceiver(receiver, filter)
-            }
-            // A process killed overnight never saw the phone unlocked, and
-            // would otherwise leave the mode on all day. This one is new,
-            // so whatever is on was left by the last.
-            setActive(false, stale = true)
         }
     }
 
@@ -182,67 +110,60 @@ class DndPlugin private constructor(
         }
     }
 
-    private fun arm(value: Boolean) {
-        armed = value
-        // Started with the screen already off: a headset's key, or a car.
-        if (value && !interactive()) setActive(true)
-    }
-
-    private fun armOnce() {
-        if (interactive()) pending = true else setActive(true)
-    }
-
-    private fun awake() {
-        pending = false
-        setActive(false)
-    }
-
-    private fun interactive(): Boolean =
-        (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
-
-    private fun locked(): Boolean =
-        (context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
-
-    private fun expired(): Boolean {
-        val since = activeSince ?: return false
-        return SystemClock.elapsedRealtime() - since > LIMIT_MS
+    /**
+     * Whether the app's mode is on now. The user can end it from system
+     * settings or the quick settings tile without the app hearing of it,
+     * so this is asked again each time the app comes to the front.
+     */
+    private fun active(): Boolean {
+        if (!granted()) return false
+        return try {
+            val id = ruleId(create = false) ?: return false
+            val on = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                notifications.getAutomaticZenRuleState(id) == Condition.STATE_TRUE
+            } else {
+                // Nothing reads a rule's state back here. The phone being
+                // quiet at all, with this app having turned it on, is the
+                // nearest there is; it is wrong only while the user's own
+                // mode is on too.
+                prefs.getBoolean(KEY_ON, false) &&
+                    notifications.currentInterruptionFilter !=
+                    NotificationManager.INTERRUPTION_FILTER_ALL
+            }
+            if (!on) prefs.edit().putBoolean(KEY_ON, false).apply()
+            on
+        } catch (e: Throwable) {
+            Log.e(TAG, "could not read Do Not Disturb", e)
+            false
+        }
     }
 
     /**
-     * Turns the app's own mode on or off. Every failure is swallowed:
-     * access can be taken back in system settings at any time, and a
-     * phone that stays loud is not worth a crash at bedtime.
-     *
-     * Turning off is skipped when this process never turned it on, so an
-     * ordinary unlock costs nothing; [stale] is the one exception, for
-     * what an earlier process left behind.
+     * Turns the app's own mode on or off, and says whether it is now as
+     * asked. Failures are logged rather than thrown: access can be taken
+     * back in system settings at any time.
      */
-    private fun setActive(active: Boolean, stale: Boolean = false) {
-        if (!SUPPORTED) return
-        if (!active && activeSince == null && !stale) return
-        try {
-            if (!notifications.isNotificationPolicyAccessGranted) {
-                activeSince = null
-                return
-            }
+    private fun setActive(active: Boolean): Boolean {
+        if (!granted()) return !active
+        return try {
             // Not made just to be switched off.
-            val id = ruleId(create = active) ?: return
-            notifications.setAutomaticZenRuleState(
-                id,
-                Condition(
-                    CONDITION,
-                    RULE_NAME,
-                    if (active) Condition.STATE_TRUE else Condition.STATE_FALSE,
-                ),
-            )
-            if (active) {
-                if (activeSince == null) activeSince = SystemClock.elapsedRealtime()
-            } else {
-                activeSince = null
+            val id = ruleId(create = active)
+            if (id != null) {
+                notifications.setAutomaticZenRuleState(
+                    id,
+                    Condition(
+                        CONDITION,
+                        RULE_NAME,
+                        if (active) Condition.STATE_TRUE else Condition.STATE_FALSE,
+                    ),
+                )
             }
+            prefs.edit().putBoolean(KEY_ON, active).apply()
             Log.i(TAG, if (active) "quiet" else "quiet over")
+            id != null || !active
         } catch (e: Throwable) {
             Log.e(TAG, "could not change Do Not Disturb", e)
+            false
         }
     }
 
@@ -262,8 +183,8 @@ class DndPlugin private constructor(
             .allowAlarms(true)
             .allowMedia(true)
             .allowRepeatCallers(true)
-            // Held notifications stay in the list for the morning; they
-            // just may not light the screen or drop down over it.
+            // Held notifications stay in the list for later; they just
+            // may not light the screen or drop down over it.
             .showAllVisualEffects()
             .showPeeking(false)
             .showLights(false)

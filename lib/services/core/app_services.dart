@@ -52,7 +52,10 @@ class AppServices {
   MyTubeAudioHandler? _audioHandler;
   ShareIntake? _shareIntake;
   DownloadKeepAlive? _keepAlive;
-  DndGuard? _dnd;
+  DndSwitch? _dnd;
+
+  /// The Do Not Disturb button's state. Android only; null elsewhere.
+  DndSwitch? get dnd => _dnd;
 
   /// Writes anything still owed whenever the app leaves the foreground.
   ///
@@ -78,7 +81,8 @@ class AppServices {
         unawaited(player.setForeground(true));
         // The activity is here now, and with it the native side this
         // talks to, which a start from a car's key comes up without.
-        _dnd?.sync(force: true);
+        // And the user may have ended the mode from system settings.
+        unawaited(_dnd?.refresh());
       },
       // Belt and braces. onShow is the transition that should report
       // the app back on screen, but the framework walks a state machine
@@ -157,24 +161,10 @@ class AppServices {
       unawaited(settings.setThemeMode(ThemeMode.dark));
     };
 
-    // Do Not Disturb for the night, or for listening with the screen
-    // off: both off unless asked for, and Android only.
+    // Do Not Disturb from a button on the main screen, Android only.
     if (Platform.isAndroid) {
-      final dnd = DndGuard(
-        onSleepTimer: () => settings.dndOnSleepTimer,
-        onScreenOffPlayback: () => settings.dndOnScreenOffPlayback,
-        timerRunning: () => services.sleepTimer.isRunning,
-        playing: () => player.playing,
-        arm: (wanted) => unawaited(Dnd.arm(wanted)),
-        armOnce: () => unawaited(Dnd.armOnce()),
-      );
-      services._dnd = dnd;
-      settings.addListener(dnd.sync);
-      player.addListener(dnd.sync);
-      services.sleepTimer
-        ..addListener(dnd.sync)
-        ..onSpent = dnd.timerSpent;
-      dnd.sync();
+      services._dnd = DndSwitch.platform();
+      unawaited(services._dnd!.refresh());
     }
 
     settings.addListener(() {

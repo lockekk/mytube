@@ -101,8 +101,6 @@ class SettingsService extends ChangeNotifier {
   static const _kThemeMode = 'themeMode';
   static const _kLanguage = 'language';
   static const _kDarkOnSleepTimer = 'darkOnSleepTimer';
-  static const _kDndOnSleepTimer = 'dndOnSleepTimer';
-  static const _kDndOnScreenOffPlayback = 'dndOnScreenOffPlayback';
   static const _kStreamWhileDownloading = 'streamWhileDownloading';
   static const _kAutoPlayOnAdd = 'autoPlayOnAdd';
   // Version-2 keys. The originals held `kind:name`, which listed one
@@ -129,8 +127,6 @@ class SettingsService extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.system;
   AppLanguage _language = AppLanguage.system;
   bool _darkOnSleepTimer = true;
-  bool _dndOnSleepTimer = false;
-  bool _dndOnScreenOffPlayback = false;
   StreamPolicy _streamWhileDownloading = StreamPolicy.wifiOnly;
   bool _autoPlayOnAdd = true;
   List<String> _audioDevicesSeen = const [];
@@ -229,19 +225,6 @@ class SettingsService extends ChangeNotifier {
   /// Settings puts it back whenever they like.
   bool get darkOnSleepTimer => _darkOnSleepTimer;
 
-  /// Turn on Do Not Disturb when the screen goes off with a sleep timer
-  /// set, until the phone is next unlocked.
-  ///
-  /// Off by default, like [dndOnScreenOffPlayback]: silencing someone's
-  /// phone is theirs to ask for, and it needs an access only they can
-  /// give in system settings. See [Dnd] for what still gets through.
-  bool get dndOnSleepTimer => _dndOnSleepTimer;
-
-  /// Turn on Do Not Disturb when the screen goes off with something
-  /// playing, until the phone is next unlocked. Playback stopping does
-  /// not end it: whoever was listening may well be asleep by then.
-  bool get dndOnScreenOffPlayback => _dndOnScreenOffPlayback;
-
   /// When an item may start playing before its download has landed.
   ///
   /// Wi-Fi only by default. Streaming and downloading run at once, so
@@ -324,9 +307,6 @@ class SettingsService extends ChangeNotifier {
     _autoPlayNext = prefs.getBool(_kAutoPlayNext) ?? true;
     _autoUpdateYtdlp = prefs.getBool(_kAutoUpdateYtdlp) ?? true;
     _darkOnSleepTimer = prefs.getBool(_kDarkOnSleepTimer) ?? true;
-    _dndOnSleepTimer = prefs.getBool(_kDndOnSleepTimer) ?? false;
-    _dndOnScreenOffPlayback =
-        prefs.getBool(_kDndOnScreenOffPlayback) ?? false;
     _streamWhileDownloading =
         StreamPolicy.fromName(prefs.getString(_kStreamWhileDownloading));
     _autoPlayOnAdd = prefs.getBool(_kAutoPlayOnAdd) ?? true;
@@ -475,18 +455,6 @@ class SettingsService extends ChangeNotifier {
     _darkOnSleepTimer = value;
     notifyListeners();
     await _prefs?.setBool(_kDarkOnSleepTimer, value);
-  }
-
-  Future<void> setDndOnSleepTimer(bool value) async {
-    _dndOnSleepTimer = value;
-    notifyListeners();
-    await _prefs?.setBool(_kDndOnSleepTimer, value);
-  }
-
-  Future<void> setDndOnScreenOffPlayback(bool value) async {
-    _dndOnScreenOffPlayback = value;
-    notifyListeners();
-    await _prefs?.setBool(_kDndOnScreenOffPlayback, value);
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
