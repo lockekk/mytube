@@ -112,6 +112,44 @@ void main() {
       expect(queue.items, hasLength(1));
     });
 
+    test('a shared start time is where the new item starts', () async {
+      final queue = DownloadManager(_FakeBackend());
+      addTearDown(queue.dispose);
+
+      final result = await queue.add(
+          'Watch this https://youtu.be/jNQXAC9IVRw?si=abc&t=30');
+
+      expect(result.outcome, AddOutcome.added);
+      expect(result.startSeconds, 30);
+      expect(result.item!.url, _videoUrl);
+      expect(result.item!.resumeSeconds, 30);
+    });
+
+    test('shared again from a point, a queued item moves there', () async {
+      final queue = DownloadManager(_FakeBackend());
+      addTearDown(queue.dispose);
+      final first = await queue.add(_videoUrl);
+      queue.rememberPosition(first.item!.id, 5);
+
+      final again = await queue.add('$_videoUrl&t=1m');
+
+      expect(again.outcome, AddOutcome.duplicate);
+      expect(again.startSeconds, 60);
+      expect(queue.items.single.positionSeconds, 60);
+    });
+
+    test('shared again without one, it stays where it was left', () async {
+      final queue = DownloadManager(_FakeBackend());
+      addTearDown(queue.dispose);
+      final first = await queue.add(_videoUrl);
+      queue.rememberPosition(first.item!.id, 5);
+
+      final again = await queue.add(_videoUrl);
+
+      expect(again.startSeconds, isNull);
+      expect(queue.items.single.positionSeconds, 5);
+    });
+
     test('a playlist is expanded but nothing is queued yet', () async {
       final backend = _FakeBackend(
         info: playlist([entry('aaaaaaaaaaa'), entry('bbbbbbbbbbb')]),

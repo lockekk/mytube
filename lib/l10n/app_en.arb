@@ -50,6 +50,14 @@
   "noErrorDetail": "No detail was reported.",
   "addedToQueue": "Added to the queue.",
   "alreadyInQueue": "Already in the queue.",
+  "alreadyInQueueMovedTo": "Already in the queue. Moved to {time}.",
+  "@alreadyInQueueMovedTo": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "couldNotReadLink": "Could not read that link.",
   "notALink": "That does not look like a link.",
   "addedVideos": "Added {count, plural, =1{1 video} other{{count} videos}}.",

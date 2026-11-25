@@ -424,6 +424,7 @@ class AppServices {
   Future<void> _acceptSharedUrl(String payload) async {
     final result = await queue.add(payload);
     final item = result.item;
+    _seekIfLoaded(result);
     switch (result.outcome) {
       case AddOutcome.added:
         if (item != null) {
@@ -435,7 +436,7 @@ class AppServices {
           _autoPlay(item);
         }
       case AddOutcome.duplicate:
-        shareFeedback.value = L10n.current.alreadyInQueue;
+        shareFeedback.value = duplicateMessage(result);
       case AddOutcome.playlist:
         // Nothing is queued yet — a shared playlist still has to be put
         // to the user. It waits here rather than in a callback for the
@@ -447,6 +448,30 @@ class AppServices {
       case AddOutcome.rejected:
         shareFeedback.value = L10n.current.shareHadNoLink;
     }
+  }
+
+  /// A link to something already queued, carrying a start time, moves
+  /// it there. The queue has the new resume point; the player needs
+  /// telling only when it holds the item, and would otherwise write its
+  /// own position back over it on the next tick.
+  void _seekIfLoaded(AddResult result) {
+    final start = result.startSeconds;
+    if (result.outcome != AddOutcome.duplicate || start == null) return;
+    if (player.current?.id != result.item?.id) return;
+    unawaited(player.seek(Duration(seconds: start)));
+  }
+
+  /// What to tell the user about a link that was already queued.
+  static String duplicateMessage(AddResult result) {
+    final start = result.startSeconds;
+    if (start == null) return L10n.current.alreadyInQueue;
+    final m = start ~/ 60;
+    final s = (start % 60).toString().padLeft(2, '0');
+    final h = m ~/ 60;
+    final clock = h > 0
+        ? '$h:${(m % 60).toString().padLeft(2, '0')}:$s'
+        : '$m:$s';
+    return L10n.current.alreadyInQueueMovedTo(clock);
   }
 
   /// Last message from a share, for the home page to surface. Held here
@@ -465,6 +490,7 @@ class AppServices {
   Future<AddResult> addUrl(String url, {PlaybackMode? mode}) async {
     final result = await queue.add(url);
     final item = result.item;
+    _seekIfLoaded(result);
     if (result.outcome == AddOutcome.added && item != null) {
       item.mode = mode ?? defaultMode;
       // Typed, pasted or shared, it is the same request: this is the

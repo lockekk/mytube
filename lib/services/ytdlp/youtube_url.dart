@@ -127,6 +127,37 @@ class YoutubeUrl {
     return segments.length == 1 ? LinkKind.channel : LinkKind.video;
   }
 
+  /// The start time a YouTube link carries, in seconds, or null when it
+  /// carries none.
+  ///
+  /// YouTube's share sheet adds `t=30` when "Start at" is ticked, and
+  /// links seen elsewhere spell it `t=1m30s`, `t=1h2m3s`, `start=90`
+  /// (embeds) or `#t=30`. [canonicalize] drops all of them, so this has
+  /// to be read from the link as it arrived.
+  static int? startSecondsOf(String url) {
+    if (videoIdOf(url) == null) return null;
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null) return null;
+    Map<String, String> fragment;
+    try {
+      fragment = Uri.splitQueryString(uri.fragment);
+    } catch (_) {
+      fragment = const {};
+    }
+    final raw = uri.queryParameters['t'] ??
+        uri.queryParameters['start'] ??
+        fragment['t'];
+    if (raw == null) return null;
+    final parts = _timeShape.firstMatch(raw.trim().toLowerCase());
+    if (parts == null) return null;
+    int part(int i) => int.tryParse(parts.group(i) ?? '') ?? 0;
+    final seconds = part(1) * 3600 + part(2) * 60 + part(3);
+    return seconds > 0 ? seconds : null;
+  }
+
+  /// `90`, `90s`, `1m30s`, `1h2m3s`, and any of those parts alone.
+  static final _timeShape = RegExp(r'^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$');
+
   /// A canonical `https://www.youtube.com/watch?v=<id>` when [url] is a
   /// recognisable YouTube link, otherwise [url] trimmed and unchanged.
   static String canonicalize(String url) {

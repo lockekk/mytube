@@ -169,4 +169,42 @@ void main() {
       expect(YoutubeUrl.firstUrlIn('just some text'), isNull);
     });
   });
+
+  group('startSecondsOf', () {
+    test('reads every spelling of a start time', () {
+      const cases = {
+        'https://youtu.be/jNQXAC9IVRw?si=abc&t=30': 30,
+        'https://youtu.be/jNQXAC9IVRw?t=30s': 30,
+        'https://www.youtube.com/watch?v=jNQXAC9IVRw&t=1m30s': 90,
+        'https://www.youtube.com/watch?v=jNQXAC9IVRw&t=1h2m3s': 3723,
+        'https://www.youtube.com/watch?v=jNQXAC9IVRw&t=2m': 120,
+        'https://www.youtube.com/embed/jNQXAC9IVRw?start=45': 45,
+        'https://www.youtube.com/watch?v=jNQXAC9IVRw#t=12': 12,
+        'https://m.youtube.com/watch?v=jNQXAC9IVRw&t=7': 7,
+      };
+      cases.forEach((url, seconds) {
+        expect(YoutubeUrl.startSecondsOf(url), seconds, reason: url);
+      });
+    });
+
+    test('null when there is none, or none worth having', () {
+      for (final url in [
+        'https://youtu.be/jNQXAC9IVRw',
+        'https://youtu.be/jNQXAC9IVRw?t=0',
+        'https://youtu.be/jNQXAC9IVRw?t=soon',
+        // Not a video, so nothing to start partway into.
+        'https://www.youtube.com/playlist?list=PL123&t=30',
+        'https://vimeo.com/123?t=30',
+      ]) {
+        expect(YoutubeUrl.startSecondsOf(url), isNull, reason: url);
+      }
+    });
+
+    test('the canonical link drops it, so a re-share is still one item', () {
+      expect(
+        YoutubeUrl.canonicalize('https://youtu.be/jNQXAC9IVRw?t=30'),
+        YoutubeUrl.canonicalize('https://youtu.be/jNQXAC9IVRw'),
+      );
+    });
+  });
 }

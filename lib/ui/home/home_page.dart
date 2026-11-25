@@ -248,7 +248,7 @@ class _HomePageState extends State<HomePage> {
       case AddOutcome.duplicate:
         _urlController.clear();
         _closeAdding();
-        _toast(context.l10n.alreadyInQueue);
+        _toast(AppServices.duplicateMessage(result));
       case AddOutcome.playlist:
         // Expanded but not queued. Clear the field first: whatever the
         // user decides, the link has been dealt with.

@@ -33,6 +33,7 @@
   "noErrorDetail": "没有更多错误信息。",
   "addedToQueue": "已加入队列。",
   "alreadyInQueue": "已在队列中。",
+  "alreadyInQueueMovedTo": "已在队列中，已移到 {time}。",
   "couldNotReadLink": "无法读取这个链接。",
   "notALink": "这看起来不是链接。",
   "addedVideos": "已添加 {count} 个视频。",

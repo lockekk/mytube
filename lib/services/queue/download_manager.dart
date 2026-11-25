@@ -45,19 +45,25 @@ class AddResult {
   /// Why the add failed, when [outcome] is [AddOutcome.failed].
   final String? message;
 
-  const AddResult(this.outcome, [this.item])
+  /// The start time the link carried, in seconds, which [item] now
+  /// starts from. Null when it carried none.
+  final int? startSeconds;
+
+  const AddResult(this.outcome, [this.item, this.startSeconds])
       : playlist = null,
         message = null;
 
   const AddResult.expanded(PlaylistInfo this.playlist)
       : outcome = AddOutcome.playlist,
         item = null,
-        message = null;
+        message = null,
+        startSeconds = null;
 
   const AddResult.failed(String this.message)
       : outcome = AddOutcome.failed,
         item = null,
-        playlist = null;
+        playlist = null,
+        startSeconds = null;
 }
 
 /// Where a batch of items lands in an existing queue.
@@ -449,12 +455,21 @@ class DownloadManager extends ChangeNotifier {
   /// told us so the row is not a bare URL until the download starts.
   AddResult _addOne(String rawUrl, {PlaylistEntry? entry}) {
     final url = YoutubeUrl.canonicalize(rawUrl);
+    // Read before it is lost: the canonical URL has no start time, so
+    // that the same video shared from two points is still one item.
+    final start = YoutubeUrl.startSecondsOf(rawUrl);
 
     for (final existing in _items) {
-      if (existing.url == url) return AddResult(AddOutcome.duplicate, existing);
+      if (existing.url == url) {
+        // Shared again from a chosen point: that point is the newer
+        // wish than wherever it was left.
+        if (start != null) rememberPosition(existing.id, start);
+        return AddResult(AddOutcome.duplicate, existing, start);
+      }
     }
 
     final item = _itemFor(url, entry);
+    if (start != null) item.positionSeconds = start;
     // Straight after whatever is playing, never on top of it: a video
     // shared in from another app is the next thing to watch, not a
     // reason to interrupt the one already running.
@@ -462,7 +477,7 @@ class DownloadManager extends ChangeNotifier {
     _notify();
     _scheduleSave();
     unawaited(_pump());
-    return AddResult(AddOutcome.added, item);
+    return AddResult(AddOutcome.added, item, start);
   }
 
   /// Queues every entry of a playlist the user has accepted, or of a
