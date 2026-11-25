@@ -3,6 +3,7 @@ package com.mytube.app
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import io.flutter.plugin.common.BinaryMessenger
@@ -29,6 +30,13 @@ class DndPlugin private constructor(
 
         /** Not in the SDK, but answered by Settings since Android 6. */
         private const val ZEN_MODE_SETTINGS = "android.settings.ZEN_MODE_SETTINGS"
+
+        /**
+         * The system's own Do Not Disturb, as a mode. ZenModeConfig's
+         * MANUAL_RULE_ID, hidden from the SDK; Settings opens its page
+         * for it like any other mode's.
+         */
+        private const val MANUAL_RULE_ID = "MANUAL_RULE"
 
         private var boundTo: BinaryMessenger? = null
 
@@ -76,16 +84,27 @@ class DndPlugin private constructor(
 
     /**
      * Opens the system's Do Not Disturb page, where its own switch is.
-     * The priority page is the one with the switch on most phones; some
-     * builds answer only the general one. False when neither opens.
+     *
+     * From Android 15 Do Not Disturb is one mode among several, and the
+     * older pages open the list of them, a tap short of the switch; the
+     * mode's own page is asked for by its id. Before that, the priority
+     * page is the one with the switch on most phones, and some builds
+     * answer only the general one. False when none opens.
      */
     private fun openSettings(): Boolean {
-        for (action in listOf(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS, ZEN_MODE_SETTINGS)) {
+        val pages = mutableListOf<Intent>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            pages += Intent(Settings.ACTION_AUTOMATIC_ZEN_RULE_SETTINGS)
+                .putExtra(Settings.EXTRA_AUTOMATIC_ZEN_RULE_ID, MANUAL_RULE_ID)
+        }
+        pages += Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)
+        pages += Intent(ZEN_MODE_SETTINGS)
+        for (page in pages) {
             try {
-                context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                context.startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 return true
             } catch (e: Throwable) {
-                Log.w(TAG, "no $action", e)
+                Log.w(TAG, "no ${page.action}", e)
             }
         }
         return false
