@@ -52,10 +52,11 @@ class AppServices {
   MyTubeAudioHandler? _audioHandler;
   ShareIntake? _shareIntake;
   DownloadKeepAlive? _keepAlive;
-  DndSwitch? _dnd;
+  DndStatus? _dnd;
 
-  /// The Do Not Disturb button's state. Android only; null elsewhere.
-  DndSwitch? get dnd => _dnd;
+  /// The phone's Do Not Disturb, for the sleep timer sheet. Android
+  /// only; null elsewhere.
+  DndStatus? get dnd => _dnd;
 
   /// Writes anything still owed whenever the app leaves the foreground.
   ///
@@ -79,9 +80,8 @@ class AppServices {
       onHide: () => unawaited(player.setForeground(false)),
       onShow: () {
         unawaited(player.setForeground(true));
-        // The activity is here now, and with it the native side this
-        // talks to, which a start from a car's key comes up without.
-        // And the user may have ended the mode from system settings.
+        // The user may be back from switching Do Not Disturb in system
+        // settings, or from the quick settings tile.
         unawaited(_dnd?.refresh());
       },
       // Belt and braces. onShow is the transition that should report
@@ -161,9 +161,10 @@ class AppServices {
       unawaited(settings.setThemeMode(ThemeMode.dark));
     };
 
-    // Do Not Disturb from a button on the main screen, Android only.
+    // The phone's Do Not Disturb, shown in the sleep timer sheet.
+    // Android only: iOS lets an app neither read Focus nor open its page.
     if (Platform.isAndroid) {
-      services._dnd = DndSwitch.platform();
+      services._dnd = DndStatus.platform();
       unawaited(services._dnd!.refresh());
     }
 

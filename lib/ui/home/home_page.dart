@@ -7,7 +7,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../l10n/l10n.dart';
 import '../../models/queue_item.dart';
 import '../../services/core/app_services.dart';
-import '../../services/playback/dnd.dart';
 import '../../services/queue/download_manager.dart';
 import '../../services/share/link_drop.dart';
 import '../../services/ytdlp/ytdlp_backend.dart';
@@ -203,17 +202,6 @@ class _HomePageState extends State<HomePage> {
   void _toggleLock() {
     setState(() => _locked = !_locked);
     _applySystemUi();
-  }
-
-  /// The first time, this goes by way of the system page that gives the
-  /// app Do Not Disturb access.
-  Future<void> _toggleDnd(DndSwitch dnd) async {
-    if (!await dnd.toggle()) {
-      _toast(L10n.current.dndAccessRefused);
-      return;
-    }
-    if (!mounted) return;
-    _toast(dnd.isOn ? context.l10n.dndTurnedOn : context.l10n.dndTurnedOff);
   }
 
   /// Mobile only: fullscreen hides the system bars, and locking pins the
@@ -559,28 +547,6 @@ class _HomePageState extends State<HomePage> {
                           color: Theme.of(context).colorScheme.primary,
                         ),
                         label: Text(label),
-                      );
-                    },
-                  ),
-                if (services.dnd case final dnd?)
-                  ListenableBuilder(
-                    listenable: dnd,
-                    builder: (context, _) {
-                      // Hidden until the phone has said it can: before
-                      // Android 10 the app's mode cannot be made.
-                      if (!dnd.isSupported) return const SizedBox.shrink();
-                      return IconButton(
-                        tooltip: dnd.isOn
-                            ? context.l10n.turnOffDnd
-                            : context.l10n.turnOnDnd,
-                        onPressed: () => _toggleDnd(dnd),
-                        icon: Icon(
-                          dnd.isOn ? LucideIcons.bellOff : LucideIcons.bell,
-                          size: 17,
-                          color: dnd.isOn
-                              ? Theme.of(context).colorScheme.primary
-                              : null,
-                        ),
                       );
                     },
                   ),

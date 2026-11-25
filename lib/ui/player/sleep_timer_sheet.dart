@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -63,10 +64,16 @@ String? sleepTimerLabel(SleepTimer timer, PlayerService player) {
 }
 
 Future<void> showSleepTimerSheet(BuildContext context) {
+  // It may have been switched from the quick settings tile while the
+  // app stayed in front.
+  unawaited(ServicesScope.of(context).dnd?.refresh());
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
-    builder: (_) => const _SleepTimerSheet(),
+    // Grows past the default nine-sixteenths of the screen when it has
+    // to, and scrolls when even that is not enough.
+    isScrollControlled: true,
+    builder: (_) => const SingleChildScrollView(child: _SleepTimerSheet()),
   );
 }
 
@@ -78,6 +85,7 @@ class _SleepTimerSheet extends StatelessWidget {
     final services = ServicesScope.of(context);
     final timer = services.sleepTimer;
     final player = services.player;
+    final dnd = services.dnd;
 
     return SafeArea(
       child: Padding(
@@ -86,7 +94,7 @@ class _SleepTimerSheet extends StatelessWidget {
         // Listens to the player too: the two boundary options show how
         // long they would actually run for, and that moves as it plays.
         child: ListenableBuilder(
-          listenable: Listenable.merge([timer, player]),
+          listenable: Listenable.merge([timer, player, dnd]),
           builder: (context, _) {
             final theme = Theme.of(context);
             final scheme = theme.colorScheme;
@@ -187,6 +195,16 @@ class _SleepTimerSheet extends StatelessWidget {
                   },
                 ),
                 const SizedBox(height: 16),
+
+                // The phone's own switch, not one of the app's: it is
+                // only shown here, and changed in system settings.
+                if (dnd != null) ...[
+                  _DndRow(
+                    on: dnd.isOn,
+                    onTap: () => unawaited(dnd.openSettings()),
+                  ),
+                  const SizedBox(height: 16),
+                ],
 
                 Row(
                   children: [
@@ -322,6 +340,45 @@ class _BoundaryOption extends StatelessWidget {
             ? Icon(LucideIcons.check, size: 18, color: scheme.primary)
             : null,
         onTap: enabled ? onTap : null,
+      ),
+    );
+  }
+}
+
+/// The phone's Do Not Disturb. A tap opens the system page that
+/// switches it; the sheet stays open behind, and the row catches up
+/// when the user comes back.
+class _DndRow extends StatelessWidget {
+  const _DndRow({required this.on, required this.onTap});
+
+  final bool on;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
+    return Material(
+      color: scheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+        leading: Icon(
+          on ? LucideIcons.bellOff : LucideIcons.bell,
+          size: 18,
+          color: on ? scheme.primary : null,
+        ),
+        title: Text(
+          l10n.doNotDisturb,
+          style: TextStyle(
+            fontWeight: FontWeight.w500,
+            color: on ? scheme.primary : null,
+          ),
+        ),
+        subtitle: Text(on ? l10n.dndOnInSystem : l10n.dndOffInSystem),
+        trailing: const Icon(LucideIcons.externalLink, size: 16),
+        onTap: onTap,
       ),
     );
   }
