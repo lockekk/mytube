@@ -138,7 +138,12 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
     // Nor is anything, to a device the user has blocked, until the user
     // starts something themselves.
     final hidden = _player.hiddenFromDevice;
-    final item = _player.ended || hidden ? null : _player.current;
+    // A link about to start is what the session is about, ahead of the
+    // paused item it is taking over from. See [PlayerService.startWhenReady].
+    final waiting = _player.waiting;
+    final item = hidden
+        ? null
+        : waiting ?? (_player.ended ? null : _player.current);
 
     // Starting playback says what is loaded again, changed or not.
     //
@@ -163,7 +168,9 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
     // duration arriving, which is the flicker the key below exists to
     // stop. On the edge it costs one extra post of a notification that
     // audio_service rebuilds there anyway.
-    final playing = _player.playing;
+    // Loading counts as playing: it is the edge audio_service takes the
+    // foreground on, and the wait exists to take it while on screen.
+    final playing = _player.playing || waiting != null;
     if (playing && !_lastPlaying) _lastDescription = null;
     _lastPlaying = playing;
 
@@ -194,10 +201,12 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
             ));
     }
 
+    // Nothing running to count from: hidden, or not opened yet.
+    final still = hidden || waiting != null;
     playbackState.add(PlaybackState(
       controls: [
         MediaControl.skipToPrevious,
-        if (_player.playing) MediaControl.pause else MediaControl.play,
+        if (playing) MediaControl.pause else MediaControl.play,
         MediaControl.skipToNext,
         MediaControl.stop,
       ],
@@ -210,16 +219,17 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
       // collapsing to a single row.
       androidCompactActionIndices: const [1],
       processingState: _processingState,
-      playing: _player.playing,
+      playing: playing,
       // Stopped at zero rather than left out: a car counts the clock up
       // from these by itself.
-      updatePosition: hidden ? Duration.zero : _player.position,
-      bufferedPosition: hidden ? Duration.zero : _player.position,
-      speed: hidden ? 0 : _player.rate,
+      updatePosition: still ? Duration.zero : _player.position,
+      bufferedPosition: still ? Duration.zero : _player.position,
+      speed: still ? 0 : _player.rate,
     ));
   }
 
   AudioProcessingState get _processingState {
+    if (_player.waiting != null) return AudioProcessingState.buffering;
     // Idle is what stops the service: audio_service takes the
     // notification down and lets the session go inactive.
     if (_player.current == null ||

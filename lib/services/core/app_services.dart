@@ -304,14 +304,6 @@ class AppServices {
   /// the connection in use makes of it.
   bool canStreamNow() => network.allows(settings.streamWhileDownloading);
 
-  /// The item waiting to start by itself, if any.
-  ///
-  /// A newly added link has neither a file nor a stream for a second or
-  /// two, so auto-play cannot be a single call — it is a standing
-  /// intention that [_maybeStartPending] discharges as soon as either
-  /// arrives.
-  String? _pendingAutoPlayId;
-
   /// Marks [item] as the thing to start once it can be started.
   ///
   /// Only ever called with the player idle. Nothing is interrupted, and
@@ -336,7 +328,11 @@ class AppServices {
     )) {
       return;
     }
-    _pendingAutoPlayId = item.id;
+    // A newly added link has neither a file nor a stream for a few
+    // seconds, so auto-play cannot be a single call. It is a standing
+    // intention, held by the player so the media session can show it,
+    // that [_maybeStartPending] discharges as soon as either arrives.
+    player.startWhenReady(item);
     // The stream is what makes this feel immediate rather than eventual.
     // Without one the item still starts — just when its download lands.
     unawaited(queue.ensurePreview(item.id));
@@ -345,27 +341,28 @@ class AppServices {
   /// Runs on every queue change, and starts the pending item the moment
   /// it has a file or a stream behind it.
   void _maybeStartPending() {
-    final id = _pendingAutoPlayId;
-    if (id == null) return;
+    final waiting = player.waiting;
+    if (waiting == null) return;
 
     // Something else is playing now, so the moment has passed: starting
     // would interrupt a choice the user made more recently than this one.
     // Again playing, not loaded: see [_autoPlay].
-    if (player.playing && player.current?.id != id) {
-      _pendingAutoPlayId = null;
+    if (player.playing && player.current?.id != waiting.id) {
+      player.stopWaiting();
       return;
     }
 
-    final item = queue.byId(id);
-    if (item == null) {
-      _pendingAutoPlayId = null;
+    final item = queue.byId(waiting.id);
+    // Gone, or given up on: nothing will ever arrive to start from, and
+    // the session must not go on saying it is about to play.
+    if (item == null || item.state == ItemState.failed) {
+      player.stopWaiting();
       return;
     }
     if (!item.canStartNow) return;
 
-    _pendingAutoPlayId = null;
     DebugLogger.log('AppServices', 'auto-playing ${item.title}');
-    unawaited(player.playItem(item));
+    unawaited(player.startWaiting());
   }
 
   /// Phones only: registers the media session that keeps playback alive

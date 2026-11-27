@@ -351,6 +351,55 @@ class PlayerService extends ChangeNotifier {
   /// User preference: roll on to the next ready item when one finishes.
   bool autoPlayNext = true;
 
+  /// A link added with nothing playing, waiting for a stream or a file
+  /// to start from. See [startWhenReady].
+  QueueItem? get waiting => _waiting;
+  QueueItem? _waiting;
+  bool _startingWaiting = false;
+
+  /// Marks [item] as about to play, before there is anything to open.
+  ///
+  /// The media session shows it as loading, which is playing as far as
+  /// Android is concerned, and that is the point. The app takes its
+  /// foreground service now, while it is on screen to be allowed it,
+  /// and keeps it until the item starts. Without that, removing the
+  /// paused item put the session to idle, the service went, and the
+  /// item arriving after the screen went off could not get it back:
+  /// Android refuses a foreground service to an app in the background.
+  void startWhenReady(QueueItem item) {
+    // The user's own start, even with a blocked device about.
+    if (blockedDeviceHere) _startedWithDevice = true;
+    _waiting = item;
+    DebugLogger.log(_tag, 'waiting to start ${item.title}');
+    _publish();
+  }
+
+  /// Drops the wait: the item went, failed, or something else started.
+  void stopWaiting() {
+    final item = _waiting;
+    if (item == null) return;
+    _waiting = null;
+    DebugLogger.log(_tag, 'no longer waiting to start ${item.title}');
+    _publish();
+  }
+
+  /// Starts the waiting item. Once only, however many queue changes ask
+  /// while it opens.
+  Future<void> startWaiting() async {
+    final item = _waiting;
+    if (item == null || _startingWaiting) return;
+    _startingWaiting = true;
+    try {
+      // [playItem] clears the wait in the same step as it makes the item
+      // current, so the session never sees a moment with neither.
+      await playItem(item);
+    } finally {
+      _startingWaiting = false;
+      // Still waiting means it refused: nothing to open after all.
+      if (identical(_waiting, item)) stopWaiting();
+    }
+  }
+
   /// Asked as each item finishes: stop here instead of advancing?
   /// Wired to the sleep timer's end-of-file mode.
   bool Function()? stopAtItemEnd;
@@ -776,6 +825,8 @@ class PlayerService extends ChangeNotifier {
     // What a download said about its picture belongs to that item.
     if (_current?.id != item.id) _forgetPicture();
     _current = item;
+    // Whatever was waiting to start, this is what starts instead.
+    _waiting = null;
     _videoVisible = item.mode == PlaybackMode.video;
     _position = Duration.zero;
     // A seek into the last item is not one this item will ever reach.
@@ -1563,6 +1614,13 @@ class PlayerService extends ChangeNotifier {
         return;
       }
     }
+    if (_waiting != null) {
+      // The session already shows the waiting link as starting, so a
+      // play from outside (a car connecting, a headset) asks for that.
+      if (fromSession) return;
+      // In the app, playing what is loaded is choosing it over the wait.
+      _waiting = null;
+    }
     if (blockedDeviceHere) _startedWithDevice = true;
     _setFinish(_Finish.none);
     _pausedByInterruption = false;
@@ -1586,6 +1644,11 @@ class PlayerService extends ChangeNotifier {
     _step++;
     _pausedByInterruption = false;
     if (fromSession) _route.noteSessionPause();
+    // Pause on a session showing a link about to start: not that, then.
+    if (_waiting != null) {
+      stopWaiting();
+      return;
+    }
     await player.pause();
   }
 
@@ -1703,6 +1766,7 @@ class PlayerService extends ChangeNotifier {
   Future<void> stop() async {
     _step++;
     _pausedByInterruption = false;
+    _waiting = null;
     _route.forget();
     await player.pause();
     await _focus.release();
