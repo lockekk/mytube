@@ -170,7 +170,9 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
     // audio_service rebuilds there anyway.
     // Loading counts as playing: it is the edge audio_service takes the
     // foreground on, and the wait exists to take it while on screen.
-    final playing = _player.playing || waiting != null;
+    // Held back is a link waiting for the user's tap: paused, not loading.
+    final loading = waiting != null && !_player.waitHeld;
+    final playing = _player.playing || loading;
     if (playing && !_lastPlaying) _lastDescription = null;
     _lastPlaying = playing;
 
@@ -229,7 +231,11 @@ class MyTubeAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   AudioProcessingState get _processingState {
-    if (_player.waiting != null) return AudioProcessingState.buffering;
+    if (_player.waiting != null) {
+      return _player.waitHeld
+          ? AudioProcessingState.ready
+          : AudioProcessingState.buffering;
+    }
     // Idle is what stops the service: audio_service takes the
     // notification down and lets the session go inactive.
     if (_player.current == null ||

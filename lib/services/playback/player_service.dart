@@ -354,9 +354,25 @@ class PlayerService extends ChangeNotifier {
   /// A link added with nothing playing, waiting for a stream or a file
   /// to start from. See [startWhenReady].
   QueueItem? get waiting => _waiting;
+
+  /// Whether the app is on screen.
+  bool get onScreen => _foreground;
   QueueItem? _waiting;
   bool _startingWaiting = false;
 
+  /// The waiting link is held back: the user went to another app before
+  /// it started, so it loads paused and waits for a tap. See [holdAutoPlay].
+  bool get waitHeld => _waiting != null && _waitHeld;
+  bool _waitHeld = false;
+
+  /// What is playing started by itself and the user has not touched it
+  /// since. Pausing, stopping or opening anything clears it.
+  bool _autoStarted = false;
+
+  /// Asks whether the screen is still on as the app leaves it, which
+  /// tells another app coming in front from the screen going off. Null
+  /// where nothing can tell, and nothing is then held. See [holdAutoPlay].
+  Future<bool?> Function()? screenOn;
   /// Marks [item] as about to play, before there is anything to open.
   ///
   /// The media session shows it as loading, which is playing as far as
@@ -366,11 +382,15 @@ class PlayerService extends ChangeNotifier {
   /// paused item put the session to idle, the service went, and the
   /// item arriving after the screen went off could not get it back:
   /// Android refuses a foreground service to an app in the background.
-  void startWhenReady(QueueItem item) {
+  ///
+  /// [held] starts it already held back: see [holdAutoPlay].
+  void startWhenReady(QueueItem item, {bool held = false}) {
     // The user's own start, even with a blocked device about.
     if (blockedDeviceHere) _startedWithDevice = true;
     _waiting = item;
-    DebugLogger.log(_tag, 'waiting to start ${item.title}');
+    _waitHeld = held;
+    DebugLogger.log(_tag,
+        '${held ? 'holding' : 'waiting to start'} ${item.title}');
     _publish();
   }
 
@@ -379,6 +399,7 @@ class PlayerService extends ChangeNotifier {
     final item = _waiting;
     if (item == null) return;
     _waiting = null;
+    _waitHeld = false;
     DebugLogger.log(_tag, 'no longer waiting to start ${item.title}');
     _publish();
   }
@@ -389,10 +410,13 @@ class PlayerService extends ChangeNotifier {
     final item = _waiting;
     if (item == null || _startingWaiting) return;
     _startingWaiting = true;
+    final held = _waitHeld;
     try {
       // [playItem] clears the wait in the same step as it makes the item
       // current, so the session never sees a moment with neither.
-      await playItem(item);
+      // Held, it loads ready to play and the user's tap starts it.
+      await playItem(item, autoPlay: !held);
+      if (_current?.id == item.id) _autoStarted = !held;
     } finally {
       _startingWaiting = false;
       // Still waiting means it refused: nothing to open after all.
@@ -825,8 +849,15 @@ class PlayerService extends ChangeNotifier {
     // What a download said about its picture belongs to that item.
     if (_current?.id != item.id) _forgetPicture();
     _current = item;
-    // Whatever was waiting to start, this is what starts instead.
-    _waiting = null;
+    // Whatever was waiting to start, this is what starts instead. Not a
+    // restore loading the last item paused: that runs on a cold start,
+    // just after the share that launched the app has begun its wait.
+    if (autoPlay || _waiting?.id == item.id) {
+      _waiting = null;
+      _waitHeld = false;
+    }
+    // Set again by [startWaiting] when that is what opened it.
+    _autoStarted = false;
     _videoVisible = item.mode == PlaybackMode.video;
     _position = Duration.zero;
     // A seek into the last item is not one this item will ever reach.
@@ -1459,7 +1490,7 @@ class PlayerService extends ChangeNotifier {
   /// It goes only once the app has been away for [_offScreenGrace].
   Future<void> setForeground(bool value) async {
     if (_foreground == value) return;
-    final wasPlaying = _playing;
+    var wasPlaying = _playing;
     _foreground = value;
     DebugLogger.log(_tag, value ? 'on screen' : 'off screen');
     _applyWakelock();
@@ -1485,6 +1516,7 @@ class PlayerService extends ChangeNotifier {
     // nothing — mpv is already unpaused, so the write changes nothing.
     // Only when it was actually playing: a deliberate pause before the
     // screen went off must stay paused.
+    if (!value && await holdAutoPlay()) wasPlaying = false;
     if (!value && wasPlaying) {
       try {
         await play();
@@ -1493,6 +1525,36 @@ class PlayerService extends ChangeNotifier {
       }
     }
     _publish();
+  }
+
+  /// The app has left the screen for another app with a link about to
+  /// start by itself, or just started by itself and not touched: the
+  /// user shared it and went back to YouTube, say. Starting over the app
+  /// they are now in is not what they asked for, so the link waits, or
+  /// pauses, for them to press play.
+  ///
+  /// Only for another app. The screen going off with a link on its way
+  /// is someone settling down to listen, and the link still starts.
+  ///
+  /// True when this paused what was playing.
+  Future<bool> holdAutoPlay() async {
+    bool holdable() =>
+        _waiting != null ? !_waitHeld : _autoStarted && _playing;
+    if (!holdable()) return false;
+    final on = await screenOn?.call();
+    // Back on screen while asking, or the screen went off: nothing to hold.
+    if (on != true || _foreground || !holdable()) return false;
+    final waiting = _waiting;
+    if (waiting != null) {
+      _waitHeld = true;
+      DebugLogger.log(_tag, 'another app in front, holding ${waiting.title}');
+      _publish();
+      return false;
+    }
+    DebugLogger.log(
+        _tag, 'another app in front, pausing ${_current?.title}');
+    await pause();
+    return true;
   }
 
   void _parkPicture() {
@@ -1615,9 +1677,20 @@ class PlayerService extends ChangeNotifier {
       }
     }
     if (_waiting != null) {
-      // The session already shows the waiting link as starting, so a
-      // play from outside (a car connecting, a headset) asks for that.
-      if (fromSession) return;
+      if (fromSession) {
+        // Held, the session shows the link paused, and its play button
+        // is the tap it was waiting for: it starts once it can.
+        if (_waitHeld) {
+          _waitHeld = false;
+          DebugLogger.log(_tag, 'play pressed, starting ${_waiting!.title}'
+              ' once it can');
+          _publish();
+        }
+        // Otherwise the session already shows the waiting link as
+        // starting, so a play from outside (a car connecting, a headset)
+        // asks for that.
+        return;
+      }
       // In the app, playing what is loaded is choosing it over the wait.
       _waiting = null;
     }
@@ -1643,6 +1716,8 @@ class PlayerService extends ChangeNotifier {
     // again. It is released when playback stops for good.
     _step++;
     _pausedByInterruption = false;
+    // Paused once, whatever plays next is the user's own.
+    _autoStarted = false;
     if (fromSession) _route.noteSessionPause();
     // Pause on a session showing a link about to start: not that, then.
     if (_waiting != null) {
@@ -1767,6 +1842,8 @@ class PlayerService extends ChangeNotifier {
     _step++;
     _pausedByInterruption = false;
     _waiting = null;
+    _waitHeld = false;
+    _autoStarted = false;
     _route.forget();
     await player.pause();
     await _focus.release();

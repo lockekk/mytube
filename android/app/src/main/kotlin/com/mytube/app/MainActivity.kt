@@ -128,6 +128,11 @@ class MainActivity : AudioServiceActivity() {
         } catch (e: Throwable) {
             Log.e(TAG, "failed to register the do-not-disturb bridge", e)
         }
+        try {
+            ScreenPlugin.attach(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        } catch (e: Throwable) {
+            Log.e(TAG, "failed to register the screen bridge", e)
+        }
     }
 
     /**
