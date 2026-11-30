@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -418,6 +419,13 @@ class DownloadManager extends ChangeNotifier {
   Future<void> deleteQueue(String id, {required bool keepItems}) async {
     final queue = queueById(id);
     if (queue == null || queue.isDefault) return;
+    // Unlisted before anything here waits. Removing the videos waits on
+    // a download being cancelled and files being deleted, and a link
+    // shared in that time would otherwise be put in this queue, after
+    // its rows were collected and before it was gone: in no queue at all,
+    // never fetched, and refused as a duplicate if shared again.
+    _queues.remove(queue);
+    if (_activeQueueId == id) _activeQueueId = MediaQueue.defaultId;
     final rows = itemsOf(id);
     if (keepItems) {
       for (final item in rows) {
@@ -426,8 +434,6 @@ class DownloadManager extends ChangeNotifier {
     } else {
       await removeAll(rows.map((i) => i.id));
     }
-    _queues.remove(queue);
-    if (_activeQueueId == id) _activeQueueId = MediaQueue.defaultId;
     DebugLogger.log(_tag,
         'deleted queue $id, ${rows.length} videos ${keepItems ? 'kept' : 'removed'}');
     _notify();
@@ -470,7 +476,11 @@ class DownloadManager extends ChangeNotifier {
 
   /// Puts [item] at [index] among queue [queueId]'s videos, which must
   /// not include it already.
-  void _insertInto(String queueId, int index, QueueItem item) {
+  ///
+  /// A queue that has gone since the caller chose it -- deleted while a
+  /// playlist was being read, say -- stands for the one on screen.
+  void _insertInto(String requested, int index, QueueItem item) {
+    final queueId = queueById(requested)?.id ?? _activeQueueId;
     item.queueId = queueId;
     final rows = _items.where((i) => i.queueId == queueId).toList();
     final int at;
@@ -569,8 +579,17 @@ class DownloadManager extends ChangeNotifier {
     } catch (e, s) {
       DebugLogger.error(_tag, e, s);
     }
+    // A video naming a queue the names file does not list: the names
+    // file was lost or could not be read, since deleting a queue empties
+    // it first. The queue is put back, untitled, rather than its videos
+    // being folded into the default one, which the next save would make
+    // permanent.
     for (final item in _items) {
-      if (queueById(item.queueId) == null) item.queueId = MediaQueue.defaultId;
+      if (item.queueId.isEmpty) item.queueId = MediaQueue.defaultId;
+      if (queueById(item.queueId) == null) {
+        DebugLogger.log(_tag, 'restoring unnamed queue ${item.queueId}');
+        _queues.add(MediaQueue(id: item.queueId));
+      }
     }
   }
 
@@ -730,7 +749,18 @@ class DownloadManager extends ChangeNotifier {
       final url = YoutubeUrl.canonicalize(entry.url);
       // Against the live list, so a playlist that lists the same video
       // twice is caught by the same check that catches one already queued.
-      if (_items.any((i) => i.url == url)) {
+      final existing = _items.where((i) => i.url == url).firstOrNull;
+      if (existing != null) {
+        // A replacement is this queue becoming exactly that list, so one
+        // of its videos sitting in another queue is brought over rather
+        // than left out. Anywhere else it stays where the user put it.
+        if (placement == QueuePlacement.replace &&
+            existing.queueId != target) {
+          _items.remove(existing);
+          _insertInto(target, at++, existing);
+          added.add(existing);
+          continue;
+        }
         duplicates++;
         continue;
       }
@@ -1674,21 +1704,48 @@ class DownloadManager extends ChangeNotifier {
     await save();
   }
 
-  Future<void> save() async {
+  /// The write in progress, so the next waits for it. Saves come from the
+  /// debounce and straight from the deliberate changes, and two running
+  /// at once could finish in the wrong order, leaving the older state on
+  /// disk.
+  Future<void> _saving = Future.value();
+
+  Future<void> save() {
+    final next = _saving.then((_) => _write());
+    _saving = next;
+    return next;
+  }
+
+  /// Writes [contents] beside [file] and renames it over, so a process
+  /// killed half-way leaves the old file whole rather than a truncated
+  /// one that reads as nothing.
+  static Future<void> _replace(File file, String contents) async {
+    final temp = File('${file.path}.tmp');
+    await temp.writeAsString(contents, flush: true);
+    await temp.rename(file.path);
+  }
+
+  Future<void> _write() async {
     // Nothing is owed before the file has been read, and writing the
     // empty list that a queue in that state holds would delete it.
     if (!_loaded) return;
     _dirty = false;
     try {
-      final file = await StorageService.instance.queueFile();
-      await file.writeAsString(
+      // The names first. A queue file naming a queue the names file
+      // lacks loses that queue's name only, see [_loadQueues]; the other
+      // way round would lose nothing, but this is the order a crash
+      // between the two costs least in.
+      await _replace(
+        await StorageService.instance.queuesFile(),
+        jsonEncode({
+          'active': _activeQueueId,
+          'queues': _queues.map((q) => q.toJson()).toList(),
+        }),
+      );
+      await _replace(
+        await StorageService.instance.queueFile(),
         jsonEncode(_items.map((i) => i.toJson()).toList()),
       );
-      final queues = await StorageService.instance.queuesFile();
-      await queues.writeAsString(jsonEncode({
-        'active': _activeQueueId,
-        'queues': _queues.map((q) => q.toJson()).toList(),
-      }));
     } catch (e, s) {
       DebugLogger.error(_tag, e, s);
       // Unwritten, so still owed — a later flush should try again.

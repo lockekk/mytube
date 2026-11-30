@@ -10,9 +10,11 @@ export 'generated/app_localizations.dart';
 extension QueueNames on AppLocalizations {
   /// What [queue] is called on screen: its own name, or for the default
   /// queue until it is renamed, the word for "default" in this language.
+  /// Any other queue without one was recovered from a lost names file.
   String queueName(MediaQueue queue) {
     final name = queue.name;
-    return name == null || name.isEmpty ? defaultQueueName : name;
+    if (name != null && name.isNotEmpty) return name;
+    return queue.isDefault ? defaultQueueName : untitledQueue;
   }
 }
 

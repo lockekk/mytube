@@ -309,21 +309,88 @@ void main() {
     expect(_ids(queue.activeItems), ['a01', 'a02']);
   });
 
-  test('a video naming a queue that is gone is put in the default', () async {
+  test('a video naming a queue the names file lost gets that queue back',
+      () async {
+    // What a crash between the two writes, or a names file that will not
+    // parse, leaves: videos naming queues nothing lists.
     File('${support.path}/queue.json').writeAsStringSync(jsonEncode([
       {'id': 'x1', 'url': _url('aaaaaaaaa01'), 'queueId': 'qlost'},
+      {'id': 'x2', 'url': _url('aaaaaaaaa02'), 'queueId': 'default'},
     ]));
-    File('${support.path}/queues.json').writeAsStringSync(jsonEncode({
-      'active': 'qlost',
-      'queues': [
-        {'id': 'default', 'name': null},
-      ],
-    }));
+    File('${support.path}/queues.json').writeAsStringSync('{"act');
 
     final queue = await loaded();
 
-    expect(queue.activeQueueId, MediaQueue.defaultId);
-    expect(_ids(queue.itemsOf(MediaQueue.defaultId)), ['a01']);
+    expect(queue.queues.map((q) => q.id), [MediaQueue.defaultId, 'qlost']);
+    expect(queue.queueById('qlost')?.name, isNull);
+    expect(_ids(queue.itemsOf('qlost')), ['a01']);
+    expect(_ids(queue.itemsOf(MediaQueue.defaultId)), ['a02']);
+  });
+
+  test('saving leaves both files whole and no temp file behind', () async {
+    final queue = await loaded();
+    final music = queue.createQueue('Music');
+    await queue.add(_url('aaaaaaaaa01'), queueId: music.id);
+    // Two at once, as the debounce and a deliberate change can be.
+    await Future.wait([queue.save(), queue.save()]);
+
+    expect(
+        jsonDecode(File('${support.path}/queues.json').readAsStringSync())
+            ['queues'],
+        hasLength(2));
+    expect(support.listSync().where((f) => f.path.endsWith('.tmp')), isEmpty);
+  });
+
+  test('a link added while its queue is being deleted lands in another',
+      () async {
+    final backend = _FakeBackend(available: true);
+    final queue = await loaded(backend);
+    final music = queue.createQueue('Music');
+    queue.selectQueue(music.id);
+    await queue.add(_url('aaaaaaaaa01'));
+    await _until(() => backend.started.isNotEmpty);
+
+    // Deleting waits on the download being cancelled; a share lands then.
+    final deleting = queue.deleteQueue(music.id, keepItems: false);
+    final shared = await queue.add(_url('aaaaaaaaa02'));
+    await deleting;
+
+    expect(shared.outcome, AddOutcome.added);
+    expect(queue.queueById(shared.item!.queueId), isNotNull,
+        reason: 'in a queue that exists');
+    expect(_ids(queue.itemsOf(MediaQueue.defaultId)), ['a02']);
+  });
+
+  test('a link queued for a queue deleted since goes to the one on screen',
+      () async {
+    final queue = await loaded();
+    final music = queue.createQueue('Music');
+    await queue.deleteQueue(music.id, keepItems: true);
+
+    final result = await queue.add(_url('aaaaaaaaa01'), queueId: music.id);
+
+    expect(result.item?.queueId, MediaQueue.defaultId);
+  });
+
+  test('replacing a queue brings over its videos from other queues',
+      () async {
+    final queue = await loaded();
+    final music = queue.createQueue('Music');
+    await queue.add(_url('aaaaaaaaa01'), queueId: music.id);
+    await queue.add(_url('aaaaaaaaa02'));
+
+    final result = await queue.addAll(
+      [
+        PlaylistEntry(url: _url('aaaaaaaaa01'), title: ''),
+        PlaylistEntry(url: _url('aaaaaaaaa02'), title: ''),
+      ],
+      placement: QueuePlacement.replace,
+      queueId: music.id,
+    );
+
+    expect(_ids(queue.itemsOf(music.id)), ['a01', 'a02']);
+    expect(queue.itemsOf(MediaQueue.defaultId), isEmpty);
+    expect(result.duplicates, 0);
   });
 
   test('the queue file stays a plain list an older build can read', () async {

@@ -1904,7 +1904,7 @@ class PlayerService extends ChangeNotifier {
     final next = await _firstPlayable(
       QueueOrder.rowsAfter(_rows, _current?.id, wrap: true),
     );
-    if (next == null || step != _step) return;
+    if (next == null || step != _step || _queue.byId(next.id) == null) return;
     // Round to the item already playing, as a queue of one does. Resuming
     // it would reopen it exactly where it is, which looks like the press
     // did nothing.
@@ -1922,7 +1922,11 @@ class PlayerService extends ChangeNotifier {
     final previous = await _firstPlayable(
       QueueOrder.rowsBefore(_rows, _current?.id),
     );
-    if (previous != null && step == _step) await playItem(previous);
+    if (previous != null &&
+        step == _step &&
+        _queue.byId(previous.id) != null) {
+      await playItem(previous);
+    }
   }
 
   bool get hasNext =>
@@ -1987,10 +1991,13 @@ class PlayerService extends ChangeNotifier {
 
     final sleepHere = stopAtItemEnd?.call() ?? false;
     final step = ++_step;
-    final next = (autoPlayNext && !sleepHere)
+    var next = (autoPlayNext && !sleepHere)
         ? await _firstPlayable(QueueOrder.rowsAfter(_rows, item?.id))
         : null;
     if (step != _step) return;
+    // Removed while its stream was being waited for: the row is gone,
+    // and playing it would play something no queue holds.
+    if (next != null && _queue.byId(next.id) == null) next = null;
     final outcome = sleepHere
         ? 'stopping for the sleep timer'
         : next == null
@@ -2081,6 +2088,9 @@ class PlayerService extends ChangeNotifier {
   /// Called when the item being played is removed from the queue.
   Future<void> forget(String id) async {
     if (_current?.id != id) return;
+    // A step to the next row may be waiting on its stream, and that row
+    // may be going too: whatever it finds is no longer wanted.
+    ++_step;
     _current = null;
     _setFinish(_Finish.none);
     _source = _Source.none;

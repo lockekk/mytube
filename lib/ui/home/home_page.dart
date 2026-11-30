@@ -194,7 +194,10 @@ class _HomePageState extends State<HomePage> {
     if (!mounted) return;
     final target = queue.queueById(picked) ?? queue.queueById(from);
     if (target != null) {
-      if (target.id != from) _services.moveShared(shared, target.id);
+      // All of them, not only those in [from]'s queue: a batch can have
+      // landed in two, with the queue on screen changed between shares.
+      // Any already in [target] stay where they are.
+      if (picked != null) _services.moveShared(shared, target.id);
       _toast(l10n.addedToNamedQueue(l10n.queueName(target)));
     }
     // Another share may have come in while this one was being asked about.
@@ -885,11 +888,14 @@ class _QueueList extends StatelessWidget {
     final currentId = player.current?.id;
 
     return ReorderableListView.builder(
+      // One list per queue. Switching rebuilds it, which ends a drag that
+      // was under way -- its indices belong to the queue it started in --
+      // and starts the next queue at its own top rather than scrolled to
+      // wherever the last one was.
+      key: ValueKey('queue-list-${items.first.queueId}'),
       padding: const EdgeInsets.fromLTRB(
           AppTheme.gutter, 4, AppTheme.gutter, AppTheme.gutter),
       itemCount: items.length,
-      // Bound to the queue now on screen, so a drag that lands after a
-      // switch cannot move a row of the next one.
       onReorderItem: (from, to) =>
           queue.reorder(from, to, queueId: items.first.queueId),
       // The tiles carry their own drag handle, so the platform one would

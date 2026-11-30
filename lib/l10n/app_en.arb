@@ -647,5 +647,17 @@
     }
   },
   "inNewQueue": "In a new queue",
-  "statusWatched": "Watched"
+  "statusWatched": "Watched",
+  "untitledQueue": "Untitled queue",
+  "alreadyInNamedQueueMovedTo": "Already in “{name}”. Moved to {time}.",
+  "@alreadyInNamedQueueMovedTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  }
 }

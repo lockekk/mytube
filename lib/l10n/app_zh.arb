@@ -241,5 +241,7 @@
   "addedToNamedQueue": "已加入“{name}”。",
   "chooseQueueTitle": "{count, plural, =1{放进哪个队列？} other{这 {count} 个放进哪个队列？}}",
   "inNewQueue": "放进新队列",
-  "statusWatched": "已看完"
+  "statusWatched": "已看完",
+  "untitledQueue": "未命名队列",
+  "alreadyInNamedQueueMovedTo": "已在“{name}”中，已移到 {time}。"
 }

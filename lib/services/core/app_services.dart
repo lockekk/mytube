@@ -492,18 +492,24 @@ class AppServices {
   String duplicateMessage(AddResult result) {
     final l10n = L10n.current;
     final start = result.startSeconds;
-    final elsewhere = queue.queueById(result.item?.queueId);
-    if (elsewhere != null && elsewhere.id != queue.activeQueueId) {
-      return l10n.alreadyInNamedQueue(l10n.queueName(elsewhere));
+    final found = queue.queueById(result.item?.queueId);
+    final elsewhere = found != null && found.id != queue.activeQueueId
+        ? l10n.queueName(found)
+        : null;
+    if (start == null) {
+      return elsewhere == null
+          ? l10n.alreadyInQueue
+          : l10n.alreadyInNamedQueue(elsewhere);
     }
-    if (start == null) return l10n.alreadyInQueue;
     final m = start ~/ 60;
     final s = (start % 60).toString().padLeft(2, '0');
     final h = m ~/ 60;
     final clock = h > 0
         ? '$h:${(m % 60).toString().padLeft(2, '0')}:$s'
         : '$m:$s';
-    return l10n.alreadyInQueueMovedTo(clock);
+    return elsewhere == null
+        ? l10n.alreadyInQueueMovedTo(clock)
+        : l10n.alreadyInNamedQueueMovedTo(elsewhere, clock);
   }
 
   /// Last message from a share, for the home page to surface. Held here
@@ -595,10 +601,19 @@ class AppServices {
     String? target;
     if (newQueueName != null && newQueueName.trim().isNotEmpty) {
       target = queue.createQueue(newQueueName).id;
-      queue.selectQueue(target);
     }
     final result = await queue.addAll(entries,
         mode: mode ?? defaultMode, queueId: target);
+    if (target != null) {
+      // Shown only once there is something in it. A playlist whose every
+      // video is queued somewhere already would leave an empty queue on
+      // screen that nobody asked for, so that one goes again.
+      if (result.added.isEmpty) {
+        await queue.deleteQueue(target, keepItems: false);
+      } else {
+        queue.selectQueue(target);
+      }
+    }
     if (result.added.isNotEmpty) unawaited(_autoPlay(result.added.first));
     return result;
   }
