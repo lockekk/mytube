@@ -1885,11 +1885,24 @@ class PlayerService extends ChangeNotifier {
     _publish();
   }
 
+  /// The rows of the queue the item playing is in, which is the queue
+  /// next, previous and the end of an item all move through: not the one
+  /// on screen, which the user may be looking through while something
+  /// else plays. A queue that runs out stops, rather than carrying on
+  /// into another.
+  List<QueueItem> get _rows {
+    final queueId = _queue.queueIdOf(_current?.id);
+    return queueId == null ? const [] : _queue.itemsOf(queueId);
+  }
+
+  /// The queue the item playing is in, or null when nothing is loaded.
+  String? get currentQueueId => _queue.queueIdOf(_current?.id);
+
   /// Goes to the row below, or to the first row from the last one.
   Future<void> skipToNext() async {
     final step = ++_step;
     final next = await _firstPlayable(
-      QueueOrder.rowsAfter(_queue.items, _current?.id, wrap: true),
+      QueueOrder.rowsAfter(_rows, _current?.id, wrap: true),
     );
     if (next == null || step != _step) return;
     // Round to the item already playing, as a queue of one does. Resuming
@@ -1907,15 +1920,15 @@ class PlayerService extends ChangeNotifier {
     }
     final step = ++_step;
     final previous = await _firstPlayable(
-      QueueOrder.rowsBefore(_queue.items, _current?.id),
+      QueueOrder.rowsBefore(_rows, _current?.id),
     );
     if (previous != null && step == _step) await playItem(previous);
   }
 
   bool get hasNext =>
-      QueueOrder.rowsAfter(_queue.items, _current?.id, wrap: true).isNotEmpty;
+      QueueOrder.rowsAfter(_rows, _current?.id, wrap: true).isNotEmpty;
   bool get hasPrevious =>
-      QueueOrder.rowsBefore(_queue.items, _current?.id).isNotEmpty ||
+      QueueOrder.rowsBefore(_rows, _current?.id).isNotEmpty ||
       _position > const Duration(seconds: 3);
 
   /// How long moving to another row may wait for a stream, across every
@@ -1967,12 +1980,15 @@ class PlayerService extends ChangeNotifier {
           play: true);
       return;
     }
-    if (item != null) _queue.rememberPosition(item.id, 0);
+    if (item != null) {
+      _queue.rememberPosition(item.id, 0);
+      _queue.markPlayed(item.id);
+    }
 
     final sleepHere = stopAtItemEnd?.call() ?? false;
     final step = ++_step;
     final next = (autoPlayNext && !sleepHere)
-        ? await _firstPlayable(QueueOrder.rowsAfter(_queue.items, item?.id))
+        ? await _firstPlayable(QueueOrder.rowsAfter(_rows, item?.id))
         : null;
     if (step != _step) return;
     final outcome = sleepHere
@@ -2016,7 +2032,7 @@ class PlayerService extends ChangeNotifier {
     var partial = _current != null && currentRemaining == null;
 
     final item = _current;
-    final items = _queue.items;
+    final items = _rows;
     final index =
         item == null ? -1 : items.indexWhere((i) => i.id == item.id);
     if (index >= 0) {

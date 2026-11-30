@@ -2,9 +2,19 @@ import 'dart:ui';
 
 import 'package:flutter/widgets.dart';
 
+import '../models/media_queue.dart';
 import 'generated/app_localizations.dart';
 
 export 'generated/app_localizations.dart';
+
+extension QueueNames on AppLocalizations {
+  /// What [queue] is called on screen: its own name, or for the default
+  /// queue until it is renamed, the word for "default" in this language.
+  String queueName(MediaQueue queue) {
+    final name = queue.name;
+    return name == null || name.isEmpty ? defaultQueueName : name;
+  }
+}
 
 extension L10nContext on BuildContext {
   /// This screen's strings, in the language the app is showing.

@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../../services/core/app_services.dart';
+import '../../services/queue/download_manager.dart';
 import '../../services/core/settings_service.dart';
 import '../../services/playback/player_service.dart';
 import '../../services/playback/sleep_timer.dart';
@@ -186,7 +187,7 @@ class _SleepTimerSheet extends StatelessWidget {
                 _BoundaryOption(
                   icon: LucideIcons.listMusic,
                   title: l10n.endOfTheQueue,
-                  detail: _queueDetail(l10n, player),
+                  detail: _queueDetail(l10n, player, services.queue),
                   selected: timer.mode == SleepMode.endOfQueue,
                   enabled: player.hasMedia,
                   onTap: () {
@@ -287,16 +288,31 @@ class _SleepTimerSheet extends StatelessWidget {
         : l10n.timeLeft(formatRemaining(remaining));
   }
 
-  static String _queueDetail(AppLocalizations l10n, PlayerService player) {
+  /// With more than one queue, led by the name of the one playing: the
+  /// timer stops at the end of that one, which need not be the one on
+  /// screen, and playback never runs on into another.
+  static String _queueDetail(
+    AppLocalizations l10n,
+    PlayerService player,
+    DownloadManager queues,
+  ) {
     if (!player.hasMedia) return l10n.nothingPlaying;
     final remaining = player.queueRemaining;
-    if (remaining.total == Duration.zero) return l10n.nothingLeftToPlay;
-    final approx = formatApprox(remaining.total);
-    // A "+" would be too subtle for something that can be badly off:
-    // an item that has not downloaded yet has no length to count.
-    return remaining.partial
-        ? l10n.atLeastLeft(approx)
-        : l10n.timeLeft(approx);
+    final playing = queues.queues.length > 1
+        ? queues.queueById(player.currentQueueId)
+        : null;
+    final String left;
+    if (remaining.total == Duration.zero) {
+      left = l10n.nothingLeftToPlay;
+    } else {
+      final approx = formatApprox(remaining.total);
+      // A "+" would be too subtle for something that can be badly off:
+      // an item that has not downloaded yet has no length to count.
+      left = remaining.partial
+          ? l10n.atLeastLeft(approx)
+          : l10n.timeLeft(approx);
+    }
+    return playing == null ? left : '${l10n.queueName(playing)} · $left';
   }
 }
 

@@ -445,7 +445,18 @@ class AppServices {
           // the user set in Settings. Set before the auto-play below,
           // which resolves a stream for whichever mode this is.
           item.mode = defaultMode;
-          shareFeedback.value = L10n.current.queuedTitle(item.title);
+          // With more than one queue, the share is put to the user: it
+          // is already in the queue on screen, and the home page offers
+          // to move it. A link is never left waiting on the answer --
+          // the user is often back in the other app before they give it.
+          if (queue.queues.length > 1) {
+            pendingQueueChoice.value = [
+              ...?pendingQueueChoice.value,
+              item,
+            ];
+          } else {
+            shareFeedback.value = L10n.current.queuedTitle(item.title);
+          }
           unawaited(_autoPlay(item));
         }
       case AddOutcome.duplicate:
@@ -475,16 +486,24 @@ class AppServices {
   }
 
   /// What to tell the user about a link that was already queued.
-  static String duplicateMessage(AddResult result) {
+  ///
+  /// Names the queue when it is not the one on screen: "already in the
+  /// queue", read while looking at a queue without it, sounds wrong.
+  String duplicateMessage(AddResult result) {
+    final l10n = L10n.current;
     final start = result.startSeconds;
-    if (start == null) return L10n.current.alreadyInQueue;
+    final elsewhere = queue.queueById(result.item?.queueId);
+    if (elsewhere != null && elsewhere.id != queue.activeQueueId) {
+      return l10n.alreadyInNamedQueue(l10n.queueName(elsewhere));
+    }
+    if (start == null) return l10n.alreadyInQueue;
     final m = start ~/ 60;
     final s = (start % 60).toString().padLeft(2, '0');
     final h = m ~/ 60;
     final clock = h > 0
         ? '$h:${(m % 60).toString().padLeft(2, '0')}:$s'
         : '$m:$s';
-    return L10n.current.alreadyInQueueMovedTo(clock);
+    return l10n.alreadyInQueueMovedTo(clock);
   }
 
   /// Last message from a share, for the home page to surface. Held here
@@ -496,12 +515,59 @@ class AppServices {
   /// once it has asked.
   final pendingPlaylist = ValueNotifier<PlaylistInfo?>(null);
 
+  /// Shared links just put in the queue on screen, for the home page to
+  /// offer moving to another. Only set while there is more than one
+  /// queue. Cleared by the home page once it has asked.
+  final pendingQueueChoice = ValueNotifier<List<QueueItem>?>(null);
+
+  /// Moves the links [items] into queue [queueId] after a share put them
+  /// in another, where a share goes: after whatever is playing there, or
+  /// at its top.
+  ///
+  /// Putting a link in a queue other than the one on screen is saying
+  /// "not now", so one still waiting to start by itself is let go of.
+  /// One already playing goes on playing: stopping it would be a change
+  /// nobody asked for.
+  void moveShared(List<QueueItem> items, String queueId) {
+    for (final item in items) {
+      queue.moveItem(item.id, queueId,
+          placement: QueuePlacement.afterPlaying);
+      if (queueId != queue.activeQueueId && player.waiting?.id == item.id) {
+        player.stopWaiting();
+      }
+    }
+  }
+
+  /// Removes [ids] from whichever queues hold them, with their files,
+  /// letting the player go first if it holds one: mpv keeps the file it
+  /// has open, and the row it shows would be one the queue no longer has.
+  Future<int> removeItems(Iterable<String> ids) async {
+    final going = ids.toSet();
+    final current = player.current?.id;
+    if (current != null && going.contains(current)) {
+      await player.forget(current);
+    }
+    return queue.removeAll(going);
+  }
+
+  /// Deletes queue [id], keeping its videos in the default queue or
+  /// removing them. See [DownloadManager.deleteQueue].
+  Future<void> deleteQueue(String id, {required bool keepItems}) async {
+    if (!keepItems) {
+      final current = player.current?.id;
+      if (current != null && queue.queueIdOf(current) == id) {
+        await player.forget(current);
+      }
+    }
+    await queue.deleteQueue(id, keepItems: keepItems);
+  }
+
   /// Adds a URL typed or pasted in the app, applying the default mode.
   ///
   /// A playlist link comes back as [AddOutcome.playlist] with nothing
   /// queued; the caller confirms it and then calls [addPlaylist].
   Future<AddResult> addUrl(String url, {PlaybackMode? mode}) async {
-    final result = await queue.add(url);
+    final result = await queue.add(url, queueId: queue.activeQueueId);
     final item = result.item;
     _seekIfLoaded(result);
     if (result.outcome == AddOutcome.added && item != null) {
@@ -518,12 +584,21 @@ class AppServices {
   /// With nothing playing, the first entry starts — the same rule a
   /// single share follows. Deliberately the first and not the whole
   /// run: the rest download in order behind it.
+  ///
+  /// [newQueueName] puts them in a new queue of that name instead of the
+  /// one on screen, and shows it.
   Future<AddAllResult> addPlaylist(
     List<PlaylistEntry> entries, {
     PlaybackMode? mode,
+    String? newQueueName,
   }) async {
-    final result =
-        await queue.addAll(entries, mode: mode ?? defaultMode);
+    String? target;
+    if (newQueueName != null && newQueueName.trim().isNotEmpty) {
+      target = queue.createQueue(newQueueName).id;
+      queue.selectQueue(target);
+    }
+    final result = await queue.addAll(entries,
+        mode: mode ?? defaultMode, queueId: target);
     if (result.added.isNotEmpty) unawaited(_autoPlay(result.added.first));
     return result;
   }
@@ -540,13 +615,18 @@ class AppServices {
   }) async {
     // The player is holding an item that is about to stop existing, and
     // pausing is not enough: it would keep the file open and go on
-    // showing a row the queue no longer has.
-    if (placement == QueuePlacement.replace) await player.unload();
+    // showing a row the queue no longer has. Only the queue on screen is
+    // replaced, so only a video in that one is let go of.
+    if (placement == QueuePlacement.replace &&
+        player.currentQueueId == queue.activeQueueId) {
+      await player.unload();
+    }
 
     return queue.addAll(
       [for (final url in urls) PlaylistEntry(url: url, title: '')],
       mode: defaultMode,
       placement: placement,
+      queueId: queue.activeQueueId,
     );
   }
 
@@ -564,6 +644,7 @@ class AppServices {
     queue.dispose();
     shareFeedback.dispose();
     pendingPlaylist.dispose();
+    pendingQueueChoice.dispose();
   }
 }
 

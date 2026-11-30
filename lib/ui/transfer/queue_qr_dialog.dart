@@ -24,7 +24,7 @@ Future<void> showQueueQrDialog(BuildContext context) {
   return showDialog<void>(
     context: context,
     builder: (_) => QueueQrDialog(
-      urls: [for (final item in services.queue.items) item.url],
+      urls: [for (final item in services.queue.activeItems) item.url],
     ),
   );
 }

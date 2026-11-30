@@ -16,6 +16,7 @@ import '../settings/settings_page.dart';
 import '../theme/app_theme.dart';
 import '../transfer/queue_qr_dialog.dart';
 import '../transfer/queue_scan_page.dart';
+import 'queue_bar.dart';
 import 'queue_tile.dart';
 import 'split_view.dart';
 
@@ -63,6 +64,13 @@ class _HomePageState extends State<HomePage> {
   /// Same, for playlists shared in from another app.
   ValueNotifier<PlaylistInfo?>? _playlistPrompt;
 
+  /// Same, for shared links to offer another queue for.
+  ValueNotifier<List<QueueItem>?>? _queuePrompt;
+
+  /// True while that offer is on screen, so a second share arriving
+  /// under it waits for it to close rather than stacking another.
+  bool _choosingQueue = false;
+
   /// Links dragged onto the window, on the desktop.
   late final LinkDrop _drop = LinkDrop(_addDropped);
 
@@ -88,6 +96,9 @@ class _HomePageState extends State<HomePage> {
       _drainPendingPlaylist();
       _playlistPrompt = _services.pendingPlaylist
         ..addListener(_onPendingPlaylist);
+      _drainQueueChoice();
+      _queuePrompt = _services.pendingQueueChoice
+        ..addListener(_onQueueChoice);
     });
   }
 
@@ -95,6 +106,7 @@ class _HomePageState extends State<HomePage> {
   void dispose() {
     _feedback?.removeListener(_onShareFeedback);
     _playlistPrompt?.removeListener(_onPendingPlaylist);
+    _queuePrompt?.removeListener(_onQueueChoice);
     _drop.dispose();
     _urlController.dispose();
     if (Platform.isAndroid || Platform.isIOS) {
@@ -147,6 +159,72 @@ class _HomePageState extends State<HomePage> {
     if (info == null) return;
     _services.pendingPlaylist.value = null;
     await _resolvePlaylist(info);
+  }
+
+  void _onQueueChoice() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _drainQueueChoice());
+  }
+
+  /// Offers the queues for links just shared in. They are in the queue on
+  /// screen already; picking another moves them, and dismissing the
+  /// sheet leaves them where they are.
+  Future<void> _drainQueueChoice() async {
+    if (!mounted || _choosingQueue) return;
+    final queue = _services.queue;
+    final shared = [
+      for (final item in _services.pendingQueueChoice.value ?? <QueueItem>[])
+        if (queue.byId(item.id) != null) item,
+    ];
+    _services.pendingQueueChoice.value = null;
+    if (shared.isEmpty) return;
+    final l10n = context.l10n;
+    final from = shared.first.queueId;
+    _choosingQueue = true;
+    final String? picked;
+    try {
+      picked = await pickQueue(
+        context,
+        _services,
+        title: l10n.chooseQueueTitle(shared.length),
+        selectedId: from,
+      );
+    } finally {
+      _choosingQueue = false;
+    }
+    if (!mounted) return;
+    final target = queue.queueById(picked) ?? queue.queueById(from);
+    if (target != null) {
+      if (target.id != from) _services.moveShared(shared, target.id);
+      _toast(l10n.addedToNamedQueue(l10n.queueName(target)));
+    }
+    // Another share may have come in while this one was being asked about.
+    _drainQueueChoice();
+  }
+
+  /// Offers the other queues for [item], and moves it to the one picked,
+  /// at its end.
+  Future<void> _move(QueueItem item) async {
+    final l10n = context.l10n;
+    final queue = _services.queue;
+    final picked = await pickQueue(
+      context,
+      _services,
+      title: l10n.moveTo,
+      exclude: {item.queueId},
+    );
+    final target = queue.queueById(picked);
+    if (target == null || !mounted) return;
+    if (queue.moveItem(item.id, target.id)) {
+      _toast(l10n.movedTo(l10n.queueName(target)));
+    }
+  }
+
+  /// "Added", naming the queue once there is more than one to mean.
+  String _addedTo(AppLocalizations l10n) {
+    final queue = _services.queue;
+    return queue.queues.length > 1
+        ? l10n.addedToNamedQueue(l10n.queueName(queue.activeQueue))
+        : l10n.addedToQueue;
   }
 
   void _toggleAdding() {
@@ -244,11 +322,11 @@ class _HomePageState extends State<HomePage> {
       case AddOutcome.added:
         _urlController.clear();
         _closeAdding();
-        _toast(context.l10n.addedToQueue);
+        _toast(_addedTo(context.l10n));
       case AddOutcome.duplicate:
         _urlController.clear();
         _closeAdding();
-        _toast(AppServices.duplicateMessage(result));
+        _toast(_services.duplicateMessage(result));
       case AddOutcome.playlist:
         // Expanded but not queued. Clear the field first: whatever the
         // user decides, the link has been dealt with.
@@ -282,10 +360,17 @@ class _HomePageState extends State<HomePage> {
         final result = await _services.addUrl(info.entries.first.url);
         if (!mounted) return;
         _toast(result.outcome == AddOutcome.duplicate
-            ? context.l10n.alreadyInQueue
-            : context.l10n.addedToQueue);
+            ? _services.duplicateMessage(result)
+            : _addedTo(context.l10n));
       case _PlaylistChoice.all:
-        final result = await _services.addPlaylist(info.entries);
+      case _PlaylistChoice.allInNewQueue:
+        final result = await _services.addPlaylist(
+          info.entries,
+          // Named after the playlist: it is what the user picked it for,
+          // and a name they can change from the queue's menu.
+          newQueueName:
+              choice == _PlaylistChoice.allInNewQueue ? info.title : null,
+        );
         if (!mounted) return;
         _toast(_addedMessage(context.l10n, result));
     }
@@ -503,7 +588,7 @@ class _HomePageState extends State<HomePage> {
                       // Nothing queued is nothing to hand over, and a
                       // code of an empty list would be a code that adds
                       // nothing.
-                      if (services.queue.items.isEmpty) {
+                      if (services.queue.activeItems.isEmpty) {
                         return const SizedBox.shrink();
                       }
                       return IconButton(
@@ -745,6 +830,11 @@ class _HomePageState extends State<HomePage> {
                 )
               : const SizedBox(width: double.infinity),
         ),
+        ListenableBuilder(
+          // The player too: the chip of the queue playing is marked.
+          listenable: Listenable.merge([services.queue, services.player]),
+          builder: (context, _) => QueueBar(services: services),
+        ),
         Expanded(
           child: ListenableBuilder(
             // Both: the rows come from the queue, but which row is
@@ -757,6 +847,7 @@ class _HomePageState extends State<HomePage> {
               onRetry: (item) => services.queue.retry(item.id),
               onRestart: _restart,
               onSelectMode: _selectMode,
+              onMove: _move,
             ),
           ),
         ),
@@ -773,6 +864,7 @@ class _QueueList extends StatelessWidget {
     required this.onRetry,
     required this.onRestart,
     required this.onSelectMode,
+    required this.onMove,
   });
 
   final AppServices services;
@@ -781,10 +873,12 @@ class _QueueList extends StatelessWidget {
   final void Function(QueueItem) onRetry;
   final void Function(QueueItem) onRestart;
   final void Function(QueueItem, PlaybackMode) onSelectMode;
+  final void Function(QueueItem) onMove;
 
   @override
   Widget build(BuildContext context) {
-    final items = services.queue.items;
+    final queue = services.queue;
+    final items = queue.activeItems;
     if (items.isEmpty) return const _EmptyState();
 
     final player = services.player;
@@ -794,7 +888,10 @@ class _QueueList extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(
           AppTheme.gutter, 4, AppTheme.gutter, AppTheme.gutter),
       itemCount: items.length,
-      onReorderItem: services.queue.reorder,
+      // Bound to the queue now on screen, so a drag that lands after a
+      // switch cannot move a row of the next one.
+      onReorderItem: (from, to) =>
+          queue.reorder(from, to, queueId: items.first.queueId),
       // The tiles carry their own drag handle, so the platform one would
       // be a second affordance for the same gesture.
       buildDefaultDragHandles: false,
@@ -827,6 +924,7 @@ class _QueueList extends StatelessWidget {
             onRetry: () => onRetry(item),
             onRestart: () => onRestart(item),
             onSelectMode: (mode) => onSelectMode(item, mode),
+            onMove: () => onMove(item),
           ),
         );
       },
@@ -869,17 +967,28 @@ class _EmptyState extends StatelessWidget {
 }
 
 /// What the user chose to do with an expanded playlist.
-enum _PlaylistChoice { all, first }
+enum _PlaylistChoice { all, allInNewQueue, first }
 
 /// Asks before a playlist becomes a queue full of rows.
 ///
 /// The count is the point of the dialog: "add this playlist" reads the
 /// same whether it holds three videos or three hundred, and only one of
 /// those is something a user would agree to without being told.
-class _PlaylistDialog extends StatelessWidget {
+class _PlaylistDialog extends StatefulWidget {
   const _PlaylistDialog({required this.info});
 
   final PlaylistInfo info;
+
+  @override
+  State<_PlaylistDialog> createState() => _PlaylistDialogState();
+}
+
+class _PlaylistDialogState extends State<_PlaylistDialog> {
+  /// Put the whole list in a queue of its own, named after it. Off by
+  /// default: adding to the queue on screen is what this always did.
+  bool _newQueue = false;
+
+  PlaylistInfo get info => widget.info;
 
   @override
   Widget build(BuildContext context) {
@@ -901,6 +1010,15 @@ class _PlaylistDialog extends StatelessWidget {
                   ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
           ],
+          const SizedBox(height: 4),
+          CheckboxListTile(
+            value: _newQueue,
+            onChanged: (on) => setState(() => _newQueue = on ?? false),
+            title: Text(l10n.inNewQueue),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            dense: true,
+          ),
         ],
       ),
       actions: [
@@ -914,7 +1032,9 @@ class _PlaylistDialog extends StatelessWidget {
           child: Text(l10n.justTheFirst),
         ),
         FilledButton(
-          onPressed: () => Navigator.of(context).pop(_PlaylistChoice.all),
+          onPressed: () => Navigator.of(context).pop(_newQueue
+              ? _PlaylistChoice.allInNewQueue
+              : _PlaylistChoice.all),
           child: Text(l10n.addAllCount(count)),
         ),
       ],

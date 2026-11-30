@@ -2,6 +2,7 @@ import 'dart:math';
 
 import '../services/ytdlp/youtube_url.dart';
 import '../services/ytdlp/ytdlp_backend.dart' show Resolution;
+import 'media_queue.dart';
 
 /// How an item is fetched and presented.
 ///
@@ -61,6 +62,15 @@ enum ItemState {
 class QueueItem {
   final String id;
   final String url;
+
+  /// The [MediaQueue] this belongs to. Moving a video to another queue
+  /// changes only this, so the file, the position and everything else
+  /// about it go along unchanged.
+  String queueId;
+
+  /// True once it has been played through to its end, for "remove
+  /// watched". Cleared by a restart, which makes it a new video again.
+  bool played;
 
   /// yt-dlp's `%(title)s`, or the bare URL until metadata arrives.
   String title;
@@ -179,6 +189,8 @@ class QueueItem {
     required this.url,
     required this.title,
     required this.addedAt,
+    this.queueId = MediaQueue.defaultId,
+    this.played = false,
     this.videoId,
     this.mode = PlaybackMode.video,
     this.modePinned = false,
@@ -282,6 +294,8 @@ class QueueItem {
   Map<String, dynamic> toJson() => {
         'id': id,
         'url': url,
+        'queueId': queueId,
+        'played': played,
         'title': title,
         'videoId': videoId,
         'mode': mode.name,
@@ -310,6 +324,9 @@ class QueueItem {
   factory QueueItem.fromJson(Map<String, dynamic> json) => QueueItem(
         id: json['id'] as String? ?? _newId(),
         url: json['url'] as String? ?? '',
+        // Absent from every queue file written before there were queues.
+        queueId: json['queueId'] as String? ?? MediaQueue.defaultId,
+        played: json['played'] as bool? ?? false,
         title: json['title'] as String? ?? (json['url'] as String? ?? ''),
         videoId: json['videoId'] as String?,
         mode: PlaybackMode.values.firstWhere(

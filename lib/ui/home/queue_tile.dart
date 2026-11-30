@@ -25,6 +25,7 @@ class QueueTile extends StatelessWidget {
     required this.onRetry,
     required this.onRestart,
     required this.onSelectMode,
+    this.onMove,
     this.playProgress,
     this.isStreaming = false,
     this.canStream = false,
@@ -66,6 +67,10 @@ class QueueTile extends StatelessWidget {
   /// Asks for this item in the given mode: play it that way when it is
   /// ready, otherwise fetch it that way.
   final void Function(PlaybackMode) onSelectMode;
+
+  /// Offers the other queues to move this row to. Null leaves the entry
+  /// out of the menu.
+  final VoidCallback? onMove;
 
   @override
   Widget build(BuildContext context) {
@@ -166,6 +171,7 @@ class QueueTile extends StatelessWidget {
                 onPlay: onPlay,
                 onRestart: onRestart,
                 onSelectMode: onSelectMode,
+                onMove: onMove,
               ),
             ],
           ),
@@ -433,6 +439,9 @@ class _Subtitle extends StatelessWidget {
       if (item.durationSeconds != null) _duration(item.durationSeconds!),
       if (item.fileSizeBytes != null)
         StorageService.formatBytes(item.fileSizeBytes!),
+      // What "remove watched" in the queue's menu goes by, shown so that
+      // what it takes is no surprise.
+      if (item.played) l10n.statusWatched,
     ];
     return parts.join(' · ');
   }
@@ -448,7 +457,16 @@ class _Subtitle extends StatelessWidget {
   }
 }
 
-enum _MenuAction { play, mode, copyLink, youtube, details, restart, remove }
+enum _MenuAction {
+  play,
+  mode,
+  copyLink,
+  youtube,
+  move,
+  details,
+  restart,
+  remove,
+}
 
 class _Menu extends StatelessWidget {
   const _Menu({
@@ -458,10 +476,12 @@ class _Menu extends StatelessWidget {
     required this.onPlay,
     required this.onRestart,
     required this.onSelectMode,
+    this.onMove,
   });
 
   final QueueItem item;
   final bool canStream;
+  final VoidCallback? onMove;
   final void Function(PlaybackMode) onSelectMode;
   final VoidCallback onRemove;
   final VoidCallback onPlay;
@@ -485,6 +505,8 @@ class _Menu extends StatelessWidget {
             unawaited(_copyLink(context, item));
           case _MenuAction.youtube:
             unawaited(_openInYoutube(context, item));
+          case _MenuAction.move:
+            onMove?.call();
           case _MenuAction.details:
             _showError(context, item);
           case _MenuAction.restart:
@@ -557,6 +579,18 @@ class _Menu extends StatelessWidget {
               contentPadding: EdgeInsets.zero,
               leading: const Icon(LucideIcons.externalLink, size: 16),
               title: Text(l10n.openInYoutube),
+            ),
+          ),
+        // With the other harmless ones, above the error and the two that
+        // throw something away.
+        if (onMove != null)
+          PopupMenuItem(
+            value: _MenuAction.move,
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(LucideIcons.folderInput, size: 16),
+              title: Text(l10n.moveTo),
             ),
           ),
         // Retry lives on the row itself; the menu keeps the full error,

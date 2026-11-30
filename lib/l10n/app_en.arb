@@ -526,5 +526,126 @@
         "type": "int"
       }
     }
-  }
+  },
+  "defaultQueueName": "Default",
+  "newQueue": "New queue",
+  "queueNameHint": "Queue name",
+  "create": "Create",
+  "renameQueue": "Rename",
+  "renameQueueTitle": "Rename queue",
+  "queueOptions": "Queue options",
+  "removeWatchedCount": "Remove watched ({count})",
+  "@removeWatchedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "removeFailedCount": "Remove failed ({count})",
+  "@removeFailedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "removeWatchedTitle": "Remove watched videos?",
+  "removeWatchedBody": "{count, plural, =1{1 video you played to the end, and its download.} other{{count} videos you played to the end, and their downloads.}}",
+  "@removeWatchedBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "clearQueue": "Clear queue",
+  "clearQueueTitle": "Clear “{name}”?",
+  "@clearQueueTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "clearQueueBody": "{count, plural, =1{Removes its one video and its download.} other{Removes its {count} videos and their downloads.}}",
+  "@clearQueueBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "deleteQueue": "Delete queue",
+  "deleteQueueTitle": "Delete “{name}”?",
+  "@deleteQueueTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "deleteQueueBody": "{count, plural, =1{It holds one video. Move it to “{target}”, or delete it and its download.} other{It holds {count} videos. Move them to “{target}”, or delete them and their downloads.}}",
+  "@deleteQueueBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "moveVideosTo": "Move to “{name}”",
+  "@moveVideosTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "deleteVideos": "Delete videos",
+  "moveTo": "Move to…",
+  "movedTo": "Moved to “{name}”.",
+  "@movedTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "removedVideos": "{count, plural, =1{Removed 1 video.} other{Removed {count} videos.}}",
+  "@removedVideos": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "alreadyInNamedQueue": "Already in “{name}”.",
+  "@alreadyInNamedQueue": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "addedToNamedQueue": "Added to “{name}”.",
+  "@addedToNamedQueue": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "chooseQueueTitle": "{count, plural, =1{Put it in which queue?} other{Put these {count} in which queue?}}",
+  "@chooseQueueTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "inNewQueue": "In a new queue",
+  "statusWatched": "Watched"
 }

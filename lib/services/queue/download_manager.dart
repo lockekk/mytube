@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
+import '../../models/media_queue.dart';
 import '../../models/queue_item.dart';
 import '../core/debug_logger.dart';
 import '../core/settings_service.dart';
@@ -37,6 +38,10 @@ enum AddOutcome {
 
 class AddResult {
   final AddOutcome outcome;
+
+  /// The item added, or for [AddOutcome.duplicate] the one already
+  /// queued, which may be in a different queue from the one asked for:
+  /// see its [QueueItem.queueId].
   final QueueItem? item;
 
   /// The expanded list, when [outcome] is [AddOutcome.playlist].
@@ -104,8 +109,15 @@ class AddAllResult {
   const AddAllResult(this.added, this.duplicates);
 }
 
-/// Owns the queue: its order, its persistence, and the one download
+/// Owns the queues: their order, their persistence, and the one download
 /// allowed to run at a time.
+///
+/// Every video is in [items], one list across all the queues, with its
+/// [QueueItem.queueId] saying which it belongs to; a queue's own order
+/// is the order its videos have in that list. That keeps a link in one
+/// place only, however many queues there are: yt-dlp names a file after
+/// the video, so two rows for one link would be two rows over one file,
+/// and removing either would delete the other's.
 ///
 /// Downloads are serialised deliberately. Two yt-dlp runs on a phone
 /// compete for the radio and for CPU during the ffmpeg merge, and the
@@ -161,6 +173,13 @@ class DownloadManager extends ChangeNotifier {
     }
   }
   final _items = <QueueItem>[];
+
+  /// The queues, the default first, then in the order they were made.
+  final _queues = <MediaQueue>[MediaQueue(id: MediaQueue.defaultId)];
+
+  /// The queue on screen, which is also where a link goes when nothing
+  /// says otherwise. Persisted, so the app opens on it again.
+  String _activeQueueId = MediaQueue.defaultId;
 
   YtdlpDownload? _current;
   String? _currentItemId;
@@ -333,7 +352,147 @@ class DownloadManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Every video, in every queue. For anything that does not care which
+  /// queue a video is in: the downloader, the download notice, finding
+  /// an item by id. What a queue holds is [itemsOf].
   List<QueueItem> get items => List.unmodifiable(_items);
+
+  List<MediaQueue> get queues => List.unmodifiable(_queues);
+
+  String get activeQueueId => _activeQueueId;
+
+  MediaQueue get activeQueue => queueById(_activeQueueId)!;
+
+  MediaQueue? queueById(String? id) {
+    for (final queue in _queues) {
+      if (queue.id == id) return queue;
+    }
+    return null;
+  }
+
+  /// The videos in queue [queueId], in play order.
+  List<QueueItem> itemsOf(String queueId) =>
+      List.unmodifiable(_items.where((i) => i.queueId == queueId));
+
+  /// The videos in the queue on screen.
+  List<QueueItem> get activeItems => itemsOf(_activeQueueId);
+
+  /// The queue [itemId] is in, or null when it is in none.
+  String? queueIdOf(String? itemId) =>
+      itemId == null ? null : byId(itemId)?.queueId;
+
+  /// Shows queue [id], which is also where links go from now on.
+  void selectQueue(String id) {
+    if (id == _activeQueueId || queueById(id) == null) return;
+    _activeQueueId = id;
+    _notify();
+    _scheduleSave();
+  }
+
+  /// Adds an empty queue called [name] at the end, and returns it. Not
+  /// shown by itself: the caller decides whether to [selectQueue] it.
+  MediaQueue createQueue(String name) {
+    final queue = MediaQueue(id: MediaQueue.newId(), name: name.trim());
+    _queues.add(queue);
+    DebugLogger.log(_tag, 'new queue ${queue.id}');
+    _notify();
+    _scheduleSave();
+    return queue;
+  }
+
+  void renameQueue(String id, String name) {
+    final queue = queueById(id);
+    final trimmed = name.trim();
+    if (queue == null || trimmed.isEmpty || queue.name == trimmed) return;
+    queue.name = trimmed;
+    _notify();
+    _scheduleSave();
+  }
+
+  /// Takes queue [id] away. Its videos go to the end of the default
+  /// queue when [keepItems] is set, and are removed with their files
+  /// when it is not. The default queue itself cannot be deleted.
+  ///
+  /// The caller unloads the player first when it holds one of the videos
+  /// being removed, as for [remove].
+  Future<void> deleteQueue(String id, {required bool keepItems}) async {
+    final queue = queueById(id);
+    if (queue == null || queue.isDefault) return;
+    final rows = itemsOf(id);
+    if (keepItems) {
+      for (final item in rows) {
+        _place(item, MediaQueue.defaultId, QueuePlacement.end);
+      }
+    } else {
+      await removeAll(rows.map((i) => i.id));
+    }
+    _queues.remove(queue);
+    if (_activeQueueId == id) _activeQueueId = MediaQueue.defaultId;
+    DebugLogger.log(_tag,
+        'deleted queue $id, ${rows.length} videos ${keepItems ? 'kept' : 'removed'}');
+    _notify();
+    await save();
+  }
+
+  /// Moves video [itemId] into queue [toQueueId], to where [placement]
+  /// says. Returns false when either is unknown, or it is there already.
+  ///
+  /// Only the row moves. The file, the position, a download in flight
+  /// and the player holding it all carry on: the player follows the
+  /// queue of whatever it is playing, so it plays on into this one.
+  bool moveItem(
+    String itemId,
+    String toQueueId, {
+    QueuePlacement placement = QueuePlacement.end,
+  }) {
+    final item = byId(itemId);
+    if (item == null || queueById(toQueueId) == null) return false;
+    if (item.queueId == toQueueId) return false;
+    _place(item, toQueueId, placement);
+    _notify();
+    _scheduleSave();
+    return true;
+  }
+
+  /// Takes [item] out of wherever it is in the list and puts it in queue
+  /// [queueId] at [placement]. [QueuePlacement.replace] reads as [head]:
+  /// emptying a queue is not something a move does.
+  void _place(QueueItem item, String queueId, QueuePlacement placement) {
+    _items.remove(item);
+    final rows = _items.where((i) => i.queueId == queueId).toList();
+    final index = switch (placement) {
+      QueuePlacement.afterPlaying => QueueOrder.insertIndex(rows, nowPlayingId),
+      QueuePlacement.head || QueuePlacement.replace => 0,
+      QueuePlacement.end => rows.length,
+    };
+    _insertInto(queueId, index, item);
+  }
+
+  /// Puts [item] at [index] among queue [queueId]'s videos, which must
+  /// not include it already.
+  void _insertInto(String queueId, int index, QueueItem item) {
+    item.queueId = queueId;
+    final rows = _items.where((i) => i.queueId == queueId).toList();
+    final int at;
+    if (rows.isEmpty) {
+      at = _items.length;
+    } else if (index >= rows.length) {
+      at = _items.indexOf(rows.last) + 1;
+    } else {
+      at = _items.indexOf(rows[index < 0 ? 0 : index]);
+    }
+    _items.insert(at, item);
+  }
+
+  /// Marks [id] as played to its end. See [QueueItem.played].
+  void markPlayed(String id) {
+    final item = byId(id);
+    if (item == null || item.played) return;
+    item.played = true;
+    _scheduleSave();
+    _notify();
+  }
+
   bool get isPaused => _paused;
   bool get isLoaded => _loaded;
   String? get downloadingId => _currentItemId;
@@ -367,6 +526,7 @@ class DownloadManager extends ChangeNotifier {
       // recoverable, a crash loop on launch is not.
       DebugLogger.error(_tag, e, s);
     }
+    await _loadQueues();
     await _reconcileWithDisk();
     _loaded = true;
     // These rows were written under whatever tier was in force when the
@@ -376,6 +536,42 @@ class DownloadManager extends ChangeNotifier {
     if (_repointWaiting(downloadChoice)) _scheduleSave();
     _notify();
     unawaited(_pump());
+  }
+
+  /// Reads the queues' names, and puts any video naming a queue that is
+  /// not among them back in the default one. A missing or unreadable
+  /// file leaves just the default, which is every queue file from before
+  /// there were others.
+  Future<void> _loadQueues() async {
+    try {
+      final file = await StorageService.instance.queuesFile();
+      if (await file.exists()) {
+        final raw = jsonDecode(await file.readAsString());
+        if (raw is Map) {
+          final listed = raw['queues'];
+          if (listed is List) {
+            for (final queue in listed.map(MediaQueue.fromJson)) {
+              if (queue == null) continue;
+              final known = queueById(queue.id);
+              if (known == null) {
+                _queues.add(queue);
+              } else {
+                known.name = queue.name;
+              }
+            }
+          }
+          final active = raw['active'];
+          if (active is String && queueById(active) != null) {
+            _activeQueueId = active;
+          }
+        }
+      }
+    } catch (e, s) {
+      DebugLogger.error(_tag, e, s);
+    }
+    for (final item in _items) {
+      if (queueById(item.queueId) == null) item.queueId = MediaQueue.defaultId;
+    }
   }
 
   /// Drops file references that no longer resolve. Files disappear when
@@ -419,7 +615,15 @@ class DownloadManager extends ChangeNotifier {
   ///
   /// Expanding costs a network round trip, so this can take seconds on a
   /// long channel; callers should show the user something meanwhile.
-  Future<AddResult> add(String rawUrl, {bool expand = true}) async {
+  ///
+  /// It goes into queue [queueId], or the one on screen when that is
+  /// null. A link already in any queue is a duplicate, wherever it is.
+  Future<AddResult> add(
+    String rawUrl, {
+    bool expand = true,
+    String? queueId,
+  }) async {
+    final target = queueById(queueId)?.id ?? _activeQueueId;
     final extracted = YoutubeUrl.firstUrlIn(rawUrl) ?? rawUrl.trim();
     if (!extracted.startsWith('http')) {
       return const AddResult(AddOutcome.rejected);
@@ -431,7 +635,8 @@ class DownloadManager extends ChangeNotifier {
         // A list of one is just that video. Asking "add all 1 video?"
         // would be a dialog that only ever has one sensible answer.
         if (info.entries.length == 1) {
-          return _addOne(info.entries.single.url, entry: info.entries.single);
+          return _addOne(info.entries.single.url,
+              entry: info.entries.single, queueId: target);
         }
         return AddResult.expanded(info);
       } on YtdlpException catch (e) {
@@ -440,7 +645,7 @@ class DownloadManager extends ChangeNotifier {
       }
     }
 
-    return _addOne(extracted);
+    return _addOne(extracted, queueId: target);
   }
 
   /// Whether [url] is worth a probe. Only shapes [YoutubeUrl] is sure
@@ -453,7 +658,11 @@ class DownloadManager extends ChangeNotifier {
 
   /// Queues exactly one URL, filling in what an expanded [entry] already
   /// told us so the row is not a bare URL until the download starts.
-  AddResult _addOne(String rawUrl, {PlaylistEntry? entry}) {
+  AddResult _addOne(
+    String rawUrl, {
+    PlaylistEntry? entry,
+    required String queueId,
+  }) {
     final url = YoutubeUrl.canonicalize(rawUrl);
     // Read before it is lost: the canonical URL has no start time, so
     // that the same video shared from two points is still one item.
@@ -472,8 +681,10 @@ class DownloadManager extends ChangeNotifier {
     if (start != null) item.positionSeconds = start;
     // Straight after whatever is playing, never on top of it: a video
     // shared in from another app is the next thing to watch, not a
-    // reason to interrupt the one already running.
-    _items.insert(QueueOrder.insertIndex(_items, nowPlayingId), item);
+    // reason to interrupt the one already running. In a queue other than
+    // the one playing, that is its top.
+    _insertInto(queueId,
+        QueueOrder.insertIndex(itemsOf(queueId), nowPlayingId), item);
     _notify();
     _scheduleSave();
     unawaited(_pump());
@@ -490,22 +701,29 @@ class DownloadManager extends ChangeNotifier {
   ///
   /// [placement] decides where the run lands. It defaults to where a
   /// share goes, which is what a playlist wants.
+  ///
+  /// Into queue [queueId], or the one on screen when that is null.
+  /// [QueuePlacement.replace] empties that queue only.
   Future<AddAllResult> addAll(
     List<PlaylistEntry> entries, {
     PlaybackMode? mode,
     QueuePlacement placement = QueuePlacement.afterPlaying,
+    String? queueId,
   }) async {
+    final target = queueById(queueId)?.id ?? _activeQueueId;
     // Before the duplicate check below, so replacing a queue with one
     // that overlaps it is not read as adding nothing.
-    if (placement == QueuePlacement.replace) await clearAll();
+    if (placement == QueuePlacement.replace) {
+      await removeAll(itemsOf(target).map((i) => i.id));
+    }
 
     final added = <QueueItem>[];
     var duplicates = 0;
+    final rows = itemsOf(target);
     var at = switch (placement) {
-      QueuePlacement.afterPlaying =>
-        QueueOrder.insertIndex(_items, nowPlayingId),
+      QueuePlacement.afterPlaying => QueueOrder.insertIndex(rows, nowPlayingId),
       QueuePlacement.head || QueuePlacement.replace => 0,
-      QueuePlacement.end => _items.length,
+      QueuePlacement.end => rows.length,
     };
 
     for (final entry in entries) {
@@ -518,7 +736,7 @@ class DownloadManager extends ChangeNotifier {
       }
       final item = _itemFor(url, entry);
       if (mode != null) item.mode = mode;
-      _items.insert(at++, item);
+      _insertInto(target, at++, item);
       added.add(item);
     }
 
@@ -558,17 +776,53 @@ class DownloadManager extends ChangeNotifier {
     unawaited(_pump());
   }
 
-  void reorder(int oldIndex, int newIndex) {
-    if (oldIndex < 0 || oldIndex >= _items.length) return;
+  /// Removes every video in [ids] in one go, with their files: one
+  /// notification and one write however many there are, and nothing
+  /// among them started downloading while the rest are taken away.
+  ///
+  /// As with [remove], the caller unloads the player first if it holds
+  /// one of them. Returns how many were removed.
+  Future<int> removeAll(Iterable<String> ids) async {
+    final wanted = ids.toSet();
+    final going = _items.where((i) => wanted.contains(i.id)).toList();
+    if (going.isEmpty) return 0;
+    // Out of the list before anything here waits, for the reason
+    // [clearAll] gives: a cancelled download starts the next one as it
+    // winds down, and that must not be one of these.
+    _items.removeWhere((i) => wanted.contains(i.id));
+    for (final item in going) {
+      _cancelRetry(item.id);
+      _epochs.remove(item.id);
+      if (_currentItemId == item.id) await _cancelCurrent();
+      await cancelSwitch(item.id);
+    }
+    for (final item in going) {
+      await StorageService.instance.deleteFile(item.filePath);
+      await StorageService.instance.deleteFile(item.audioPath);
+    }
+    DebugLogger.log(_tag, 'removed ${going.length} videos');
+    _notify();
+    await save();
+    unawaited(_pump());
+    return going.length;
+  }
+
+  /// Moves a row within queue [queueId] (the one on screen when null),
+  /// by its position among that queue's videos.
+  void reorder(int oldIndex, int newIndex, {String? queueId}) {
+    final rows = itemsOf(queueById(queueId)?.id ?? _activeQueueId);
+    if (oldIndex < 0 || oldIndex >= rows.length) return;
     // newIndex is where the row lands once it is lifted out, which is
     // what ReorderableListView's onReorderItem reports.
     var target = newIndex;
     if (target < 0) target = 0;
-    if (target >= _items.length) target = _items.length - 1;
+    if (target >= rows.length) target = rows.length - 1;
     if (target == oldIndex) return;
 
-    final item = _items.removeAt(oldIndex);
-    _items.insert(target, item);
+    final item = rows[oldIndex];
+    final queue = item.queueId;
+    _items.remove(item);
+    _insertInto(queue, target, item);
     _notify();
     _scheduleSave();
   }
@@ -827,6 +1081,7 @@ class DownloadManager extends ChangeNotifier {
       ..mode = downloadChoice.mode
       ..modePinned = false
       ..positionSeconds = 0
+      ..played = false
       ..progress = 0
       ..preview = null
       ..error = null
@@ -845,7 +1100,8 @@ class DownloadManager extends ChangeNotifier {
     unawaited(_pump());
   }
 
-  /// Empties the queue: every entry gone, nothing left to fetch.
+  /// Empties every queue: every entry gone, nothing left to fetch. The
+  /// queues themselves stay, empty.
   ///
   /// This used to put each entry back to queued instead, which handed the
   /// whole list straight back to [_pump] -- so deleting the downloads to
@@ -1152,7 +1408,7 @@ class DownloadManager extends ChangeNotifier {
   Future<void> _pump() async {
     if (_paused || _current != null || !_loaded || _disposed) return;
 
-    final next = QueueOrder.nextToDownload(_items, nowPlayingId);
+    final next = _nextToDownload();
     if (next == null) return;
 
     if (!await _backend.isAvailable()) {
@@ -1295,6 +1551,23 @@ class DownloadManager extends ChangeNotifier {
     await _pump();
   }
 
+  /// What to fetch next, across all the queues: the queue playing first,
+  /// from the playhead down, then the one on screen, then the rest in
+  /// their order. What is about to play arrives first, and what the user
+  /// is looking at next.
+  QueueItem? _nextToDownload() {
+    final order = <String>{
+      ?queueIdOf(nowPlayingId),
+      _activeQueueId,
+      for (final queue in _queues) queue.id,
+    };
+    for (final id in order) {
+      final next = QueueOrder.nextToDownload(itemsOf(id), nowPlayingId);
+      if (next != null) return next;
+    }
+    return null;
+  }
+
   /// The longest the queue will hold off the next download for a swap.
   static const _swapGrace = Duration(seconds: 5);
 
@@ -1411,6 +1684,11 @@ class DownloadManager extends ChangeNotifier {
       await file.writeAsString(
         jsonEncode(_items.map((i) => i.toJson()).toList()),
       );
+      final queues = await StorageService.instance.queuesFile();
+      await queues.writeAsString(jsonEncode({
+        'active': _activeQueueId,
+        'queues': _queues.map((q) => q.toJson()).toList(),
+      }));
     } catch (e, s) {
       DebugLogger.error(_tag, e, s);
       // Unwritten, so still owed — a later flush should try again.

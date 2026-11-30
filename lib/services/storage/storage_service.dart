@@ -51,6 +51,14 @@ class StorageService {
     return File(p.join(support.path, 'queue.json'));
   }
 
+  /// The JSON file naming the queues, beside [queueFile]. A file of its
+  /// own rather than a new shape for that one, so a build from before
+  /// there were queues still reads every video from it.
+  Future<File> queuesFile() async {
+    final support = await getApplicationSupportDirectory();
+    return File(p.join(support.path, 'queues.json'));
+  }
+
   /// Total bytes of everything under the media directory.
   Future<int> mediaBytes() async {
     final dir = await root();
