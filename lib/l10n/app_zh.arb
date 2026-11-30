@@ -16,6 +16,8 @@
   "statusQueuedTapToStart": "排队中 · 点按立即播放",
   "modeAudio": "音频",
   "modeVideo": "视频",
+  "sourceDouyin": "抖音",
+  "sourceBilibili": "哔哩哔哩",
   "more": "更多",
   "play": "播放",
   "pause": "暂停",

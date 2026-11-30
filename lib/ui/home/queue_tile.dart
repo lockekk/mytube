@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../../models/queue_item.dart';
+import '../../models/video_source.dart';
 import '../../services/queue/retry_policy.dart';
 import '../../services/share/youtube_app.dart';
 import '../../services/storage/storage_service.dart';
@@ -118,7 +119,15 @@ class QueueTile extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 3),
-                    _Subtitle(item: item, isStreaming: isStreaming),
+                    Row(
+                      children: [
+                        _SourceBadge(url: item.url),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: _Subtitle(item: item, isStreaming: isStreaming),
+                        ),
+                      ],
+                    ),
                     if (_showsLine) ...[
                       const SizedBox(height: 6),
                       _ProgressLine(
@@ -287,6 +296,50 @@ class _StateBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
       ),
       child: Icon(icon, size: 17, color: color),
+    );
+  }
+}
+
+/// Which site the row's link is from, as a small tag before its status:
+/// a queue can mix YouTube with Douyin and others, and the title alone
+/// does not always say which.
+class _SourceBadge extends StatelessWidget {
+  const _SourceBadge({required this.url});
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final l10n = context.l10n;
+    final source = VideoSource.of(url);
+    final (label, color) = switch (source) {
+      VideoSource.youtube => ('YouTube', const Color(0xFFE62117)),
+      VideoSource.douyin => (l10n.sourceDouyin, const Color(0xFFFE2C55)),
+      VideoSource.bilibili => (l10n.sourceBilibili, const Color(0xFF00A1D6)),
+      VideoSource.tiktok => ('TikTok', const Color(0xFF25A8B8)),
+      VideoSource.other => (VideoSource.hostOf(url) ?? '?', scheme.outline),
+    };
+    return Container(
+      // A site's address can be long; the status beside it matters more.
+      constraints: const BoxConstraints(maxWidth: 120),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.labelSmall?.copyWith(
+          fontSize: 10,
+          height: 1.3,
+          fontWeight: FontWeight.w600,
+          color: color,
+        ),
+      ),
     );
   }
 }

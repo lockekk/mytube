@@ -400,8 +400,11 @@ void main() {
 
   group('the YouTube entry', () {
     testWidgets('is there for a YouTube video only', (tester) async {
+      // In the menu, not the row's own source tag, which says YouTube too.
+      final inMenu = find.descendant(
+          of: find.byType(ListTile), matching: find.text('YouTube'));
       await showMenu(tester, row(ItemState.failed));
-      expect(find.text('YouTube'), findsOneWidget);
+      expect(inMenu, findsOneWidget);
 
       await tester.tapAt(Offset.zero);
       await tester.pumpAndSettle();
@@ -415,7 +418,7 @@ void main() {
             addedAt: DateTime(2026),
             state: ItemState.failed,
           ));
-      expect(find.text('YouTube'), findsNothing);
+      expect(inMenu, findsNothing);
       expect(find.text('Copy link'), findsOneWidget);
     });
   });

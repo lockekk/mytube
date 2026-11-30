@@ -33,6 +33,8 @@
   "statusQueuedTapToStart": "Queued · tap to start now",
   "modeAudio": "Audio",
   "modeVideo": "Video",
+  "sourceDouyin": "Douyin",
+  "sourceBilibili": "Bilibili",
   "more": "More",
   "play": "Play",
   "pause": "Pause",
