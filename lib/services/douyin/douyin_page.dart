@@ -80,12 +80,14 @@ class DouyinPage {
       for (var load = 1; load <= _loads; load++) {
         if (load > 1) {
           DebugLogger.log(_tag, 'nothing yet at ${clock.elapsedMilliseconds} ms; loading again');
-          await controller.loadUrl(urlRequest: URLRequest(url: WebUri(DouyinUrl.pageOf(id))));
+          await controller
+              .loadUrl(urlRequest: URLRequest(url: WebUri(DouyinUrl.pageOf(id))))
+              .timeout(_call);
         }
         final deadline = DateTime.now().add(_perLoad);
         while (DateTime.now().isBefore(deadline)) {
           await Future<void>.delayed(const Duration(milliseconds: 500));
-          final raw = await controller.evaluateJavascript(source: _readScript(id));
+          final raw = await _eval(controller, _readScript(id));
           if (raw is! String || raw.isEmpty) continue;
           final json = jsonDecode(raw);
           if (json is! Map<String, dynamic>) continue;
@@ -101,14 +103,26 @@ class DouyinPage {
           return media;
         }
       }
-      final seen = await controller.evaluateJavascript(source: _diagnoseScript);
-      DebugLogger.log(_tag,
-          'no details after ${clock.elapsedMilliseconds} ms at ${await controller.getUrl()}: $seen');
+      final seen = await _eval(controller, _diagnoseScript);
+      final at = await controller.getUrl().timeout(_call, onTimeout: () => null);
+      DebugLogger.log(_tag, 'no details after ${clock.elapsedMilliseconds} ms at $at: $seen');
       throw const DouyinPageException('Douyin did not give the video in time.');
     } finally {
-      await page.dispose();
+      await page.dispose().timeout(_call, onTimeout: () {});
     }
   }
+
+  /// How long one call into the page may take. A page whose own scripts
+  /// keep the engine busy never answers at all, and without a limit one
+  /// such page would hold up every Douyin link after it.
+  static const _call = Duration(seconds: 5);
+
+  /// [source]'s answer, or null when the page did not give one in time.
+  static Future<dynamic> _eval(InAppWebViewController controller, String source) =>
+      controller.evaluateJavascript(source: source).timeout(_call, onTimeout: () {
+        DebugLogger.log(_tag, 'the page did not answer in ${_call.inSeconds} s');
+        return null;
+      });
 
   /// A desktop browser of the engine each platform's WebView really is,
   /// so the page sees a pairing it already knows.
