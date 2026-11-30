@@ -14,6 +14,7 @@ import '../playback/sleep_log.dart';
 import '../playback/sleep_timer.dart';
 import '../queue/download_keep_alive.dart';
 import '../queue/download_manager.dart';
+import '../douyin/douyin_backend.dart';
 import '../share/share_intake.dart';
 import '../ytdlp/ytdlp_android_backend.dart';
 import '../ytdlp/ytdlp_backend.dart';
@@ -103,11 +104,17 @@ class AppServices {
     // in the APK because the platform forbids exec'ing a downloaded
     // binary, and iOS, which forbids running any other program at all,
     // runs yt-dlp on a Python embedded in the app itself.
-    final YtdlpBackend backend = Platform.isAndroid
+    final YtdlpBackend ytdlp = Platform.isAndroid
         ? YtdlpAndroidBackend()
         : Platform.isIOS
             ? YtdlpPythonBackend()
             : YtdlpProcessBackend();
+    // Douyin needs a browser page, which only these have; elsewhere its
+    // links go to yt-dlp like any other site's.
+    final YtdlpBackend backend =
+        Platform.isAndroid || Platform.isIOS || Platform.isMacOS
+            ? DouyinBackend(ytdlp)
+            : ytdlp;
 
     final queue = DownloadManager(backend);
     final player = PlayerService(queue)
