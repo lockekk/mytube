@@ -25,6 +25,14 @@ import 'douyin_url.dart';
 /// to. The response is the sturdier, since the player may never be
 /// built, or be built for some other video in a feed.
 ///
+/// Android reads a different page. Douyin answers an Android WebView
+/// on the desktop site with a CAPTCHA and empty details, so there it
+/// opens the phone share page as the phone it is, whose scripts put the
+/// video in `window._ROUTER_DATA` — one address to build every size
+/// from, rather than the desktop list (as yinerx/douyin-downloader
+/// does). The page also tries to jump into the Douyin app; that is
+/// refused, or the page is lost to an error screen.
+///
 /// No login. A fresh browser profile is enough.
 class DouyinPage {
   DouyinPage._();
@@ -54,16 +62,28 @@ class DouyinPage {
   static Future<DouyinMedia> _read(String id) async {
     final clock = Stopwatch()..start();
     final page = HeadlessInAppWebView(
-      initialUrlRequest: URLRequest(url: WebUri(DouyinUrl.pageOf(id))),
+      initialUrlRequest: URLRequest(url: WebUri(_pageOf(id))),
       initialSettings: InAppWebViewSettings(
-        // The desktop site: its requests and player are the ones whose
-        // data is known. The phone site is a "get the app" page.
-        userAgent: _desktopUserAgent,
-        preferredContentMode: UserPreferredContentMode.DESKTOP,
+        // Elsewhere the desktop site, whose details list every encoding.
+        // Android keeps its own browser's name and the phone site.
+        userAgent: _phonePage ? null : _desktopUserAgent,
+        preferredContentMode: _phonePage
+            ? UserPreferredContentMode.RECOMMENDED
+            : UserPreferredContentMode.DESKTOP,
         // Nobody can see this page, so nobody should hear it either.
         mediaPlaybackRequiresUserGesture: true,
         javaScriptEnabled: true,
+        useShouldOverrideUrlLoading: true,
       ),
+      // Only web pages: "open in the app" links go nowhere here.
+      shouldOverrideUrlLoading: (controller, action) async {
+        final url = action.request.url;
+        if (url == null || url.scheme == 'http' || url.scheme == 'https') {
+          return NavigationActionPolicy.ALLOW;
+        }
+        DebugLogger.log(_tag, 'refused a ${url.scheme}: link');
+        return NavigationActionPolicy.CANCEL;
+      },
       initialUserScripts: UnmodifiableListView([
         UserScript(
           source: _catchScript(id),
@@ -81,7 +101,7 @@ class DouyinPage {
         if (load > 1) {
           DebugLogger.log(_tag, 'nothing yet at ${clock.elapsedMilliseconds} ms; loading again');
           await controller
-              .loadUrl(urlRequest: URLRequest(url: WebUri(DouyinUrl.pageOf(id))))
+              .loadUrl(urlRequest: URLRequest(url: WebUri(_pageOf(id))))
               .timeout(_call);
         }
         final deadline = DateTime.now().add(_perLoad);
@@ -124,13 +144,17 @@ class DouyinPage {
         return null;
       });
 
-  /// A desktop browser of the engine each platform's WebView really is,
-  /// so the page sees a pairing it already knows.
-  static String get _desktopUserAgent => Platform.isAndroid
-      ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-          '(KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36'
-      : 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 '
-          '(KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+  /// Whether this platform reads the phone share page. See the class.
+  static bool get _phonePage => Platform.isAndroid;
+
+  static String _pageOf(String id) =>
+      _phonePage ? DouyinUrl.sharePageOf(id) : DouyinUrl.pageOf(id);
+
+  /// Safari on a Mac: the engine WKWebView really is, so the page sees
+  /// a pairing it already knows.
+  static const _desktopUserAgent =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 '
+      '(KHTML, like Gecko) Version/18.0 Safari/605.1.15';
 
   /// Runs before any of the page's own scripts. Silences every video,
   /// and keeps the first good answer to the details request for [id]
@@ -147,20 +171,19 @@ class DouyinPage {
 
   const want = "$id";
   const isDetail = (url) => String(url || "").includes("/aweme/v1/web/aweme/detail/");
-  const keep = (text) => {
-    if (window.__mytube) return;
-    let d;
-    try { d = JSON.parse(text).aweme_detail; } catch (e) { return; }
-    if (!d || String(d.aweme_id) !== want) return;
+  // Douyin's own field names, as the API and the share page both use
+  // them, into the player's, which DouyinMedia.fromJson reads.
+  const shape = (d) => {
     const v = d.video || {};
     const srcs = (a) => ((a && a.url_list) || []).map((src) => ({ src }));
-    window.__mytube = {
+    return {
       awemeId: String(d.aweme_id),
       desc: d.desc,
       authorInfo: { nickname: d.author && d.author.nickname },
       video: {
         duration: v.duration, width: v.width, height: v.height,
         playAddr: srcs(v.play_addr),
+        playUri: v.play_addr && v.play_addr.uri,
         bitRateList: (v.bit_rate || []).map((b) => ({
           gearName: b.gear_name, isH265: b.is_h265, format: b.format,
           width: b.play_addr && b.play_addr.width,
@@ -170,6 +193,15 @@ class DouyinPage {
         })),
       },
     };
+  };
+  window.__mytubeShape = shape;
+
+  const keep = (text) => {
+    if (window.__mytube) return;
+    let d;
+    try { d = JSON.parse(text).aweme_detail; } catch (e) { return; }
+    if (!d || String(d.aweme_id) !== want) return;
+    window.__mytube = shape(d);
   };
 
   const open = XMLHttpRequest.prototype.open;
@@ -198,13 +230,28 @@ class DouyinPage {
 })();
 ''';
 
-  /// The caught details if there are any, else the player's, which is
-  /// the lookup from douyin-dl-user-js's PlayerAdapter.ts: the new
-  /// player keeps them in its plugins' config, the older xgplayer in its
-  /// own. Only ever for [id]. Answers JSON, or null while there is none.
+  /// The caught details if there are any; else the share page's, from
+  /// `_ROUTER_DATA`, found by id wherever the page put them; else the
+  /// player's, which is the lookup from douyin-dl-user-js's
+  /// PlayerAdapter.ts: the new player keeps them in its plugins' config,
+  /// the older xgplayer in its own. Only ever for [id]. Answers JSON, or
+  /// null while there is none.
   static String _readScript(String id) => '''
 (() => {
   if (window.__mytube) return JSON.stringify(Object.assign({ from: "response" }, window.__mytube));
+  const router = window._ROUTER_DATA;
+  if (router && window.__mytubeShape) {
+    let item = null;
+    const seen = new Set();
+    const find = (o, depth) => {
+      if (item || !o || typeof o !== "object" || depth > 12 || seen.has(o)) return;
+      seen.add(o);
+      if (String(o.aweme_id) === "$id" && o.video && o.video.play_addr) { item = o; return; }
+      for (const k in o) find(o[k], depth + 1);
+    };
+    find(router, 0);
+    if (item) return JSON.stringify(Object.assign({ from: "share page" }, window.__mytubeShape(item)));
+  }
   const ok = (m) => m && String(m.awemeId) === "$id" && (m.video || Array.isArray(m.images));
   const p = window.player;
   if (!p) return null;

@@ -10,6 +10,7 @@ import '../core/debug_logger.dart';
 import '../ytdlp/ytdlp_backend.dart';
 import 'douyin_media.dart';
 import 'douyin_page.dart';
+import 'douyin_probe.dart';
 import 'douyin_url.dart';
 
 /// Downloads Douyin links itself and passes every other link on to
@@ -42,7 +43,7 @@ class DouyinBackend implements YtdlpBackend {
     final media = () async {
       try {
         final id = await DouyinUrl.resolveId(url);
-        return await DouyinPage.read(id);
+        return await DouyinProbe.measure(await DouyinPage.read(id));
       } on DouyinUrlException catch (e) {
         throw YtdlpException(e.message);
       } on DouyinPageException catch (e) {

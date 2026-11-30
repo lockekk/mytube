@@ -25,6 +25,10 @@ class DouyinUrl {
   /// The page a video lives on, which is the queue's lasting name for it.
   static String pageOf(String id) => 'https://www.douyin.com/video/$id';
 
+  /// The share page phones are sent to, where the video's details come
+  /// without the desktop site's signed requests.
+  static String sharePageOf(String id) => 'https://m.douyin.com/share/video/$id/';
+
   /// The video id [url] names in its own text, or null when it names
   /// none — a short link, which only the redirect can answer for.
   ///

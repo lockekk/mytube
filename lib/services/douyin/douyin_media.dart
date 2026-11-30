@@ -78,6 +78,13 @@ class DouyinMedia {
         urls: urls,
       ));
     }
+    // The share page has no list, only the video's id on Douyin's
+    // servers. Every size is asked for by it; `playwm` is the
+    // watermarked one, so it is never among them. See [DouyinProbe].
+    final uri = video['playUri'];
+    if (variants.isEmpty && uri is String && uri.isNotEmpty) {
+      variants.addAll(_bySize(uri));
+    }
     // A video with no list still plays from its default address.
     if (variants.isEmpty) {
       final urls = <String>[
@@ -120,8 +127,12 @@ class DouyinMedia {
   }) {
     if (variants.isEmpty) return null;
     if (mode == PlaybackMode.audio) {
+      // By size where it is known, else by picture, smallest first.
       final sorted = [...variants]
-        ..sort((a, b) => (a.bytes ?? 0).compareTo(b.bytes ?? 0));
+        ..sort((a, b) {
+          final byBytes = (a.bytes ?? 0).compareTo(b.bytes ?? 0);
+          return byBytes != 0 ? byBytes : a.lines.compareTo(b.lines);
+        });
       return sorted.first;
     }
     final cap = quality.cap;
@@ -164,6 +175,27 @@ class DouyinMedia {
       if (v.gearName == gearName) return v;
     }
     return null;
+  }
+
+  /// The sizes Douyin's play address is asked for [uri] by, one per
+  /// `ratio`. What each gives is not known until [DouyinProbe] reads
+  /// it: the ratio is a request, not a promise. Until then they have no
+  /// size, which is how the probe knows them.
+  static List<DouyinVariant> _bySize(String uri) {
+    final id = Uri.encodeQueryComponent(uri);
+    return [
+      for (final ratio in const ['1080p', '720p', '540p'])
+        DouyinVariant(
+          gearName: ratio,
+          width: 0,
+          height: 0,
+          h265: false,
+          urls: [
+            for (final host in const ['www.iesdouyin.com', 'aweme.snssdk.com'])
+              'https://$host/aweme/v1/play/?video_id=$id&ratio=$ratio&line=0',
+          ],
+        ),
+    ];
   }
 
   /// The page writes some addresses protocol-relative (`//v3-…`).
