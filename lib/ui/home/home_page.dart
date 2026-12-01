@@ -352,11 +352,12 @@ class _HomePageState extends State<HomePage> {
 
   /// Puts an expanded playlist to the user, then queues what they chose.
   Future<void> _resolvePlaylist(PlaylistInfo info) async {
-    final choice = await showDialog<_PlaylistChoice>(
+    final picked = await showDialog<(_PlaylistChoice, String?)>(
       context: context,
       builder: (context) => _PlaylistDialog(info: info),
     );
-    if (choice == null || !mounted) return;
+    if (picked == null || !mounted) return;
+    final (choice, newQueueName) = picked;
 
     switch (choice) {
       case _PlaylistChoice.first:
@@ -366,13 +367,9 @@ class _HomePageState extends State<HomePage> {
             ? _services.duplicateMessage(result)
             : _addedTo(context.l10n));
       case _PlaylistChoice.all:
-      case _PlaylistChoice.allInNewQueue:
         final result = await _services.addPlaylist(
           info.entries,
-          // Named after the playlist: it is what the user picked it for,
-          // and a name they can change from the queue's menu.
-          newQueueName:
-              choice == _PlaylistChoice.allInNewQueue ? info.title : null,
+          newQueueName: newQueueName,
         );
         if (!mounted) return;
         _toast(_addedMessage(context.l10n, result));
@@ -973,7 +970,7 @@ class _EmptyState extends StatelessWidget {
 }
 
 /// What the user chose to do with an expanded playlist.
-enum _PlaylistChoice { all, allInNewQueue, first }
+enum _PlaylistChoice { all, first }
 
 /// Asks before a playlist becomes a queue full of rows.
 ///
@@ -990,11 +987,32 @@ class _PlaylistDialog extends StatefulWidget {
 }
 
 class _PlaylistDialogState extends State<_PlaylistDialog> {
-  /// Put the whole list in a queue of its own, named after it. Off by
-  /// default: adding to the queue on screen is what this always did.
+  /// Put the whole list in a queue of its own. Off by default: adding to
+  /// the queue on screen is what this always did.
   bool _newQueue = false;
 
+  /// The new queue's name, filled in with the playlist's own: it is what
+  /// the user picked it for. Shown the moment the box is ticked, so the
+  /// name is seen and can be changed before the queue exists.
+  late final _name = TextEditingController(text: info.title);
+
   PlaylistInfo get info => widget.info;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _addAll() {
+    // Emptied by the user: the playlist's name is still a better name
+    // than none.
+    final typed = _name.text.trim();
+    Navigator.of(context).pop((
+      _PlaylistChoice.all,
+      _newQueue ? (typed.isEmpty ? info.title : typed) : null,
+    ));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1025,6 +1043,16 @@ class _PlaylistDialogState extends State<_PlaylistDialog> {
             controlAffinity: ListTileControlAffinity.leading,
             dense: true,
           ),
+          if (_newQueue)
+            TextField(
+              controller: _name,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _addAll(),
+              decoration: InputDecoration(
+                labelText: l10n.queueNameHint,
+                isDense: true,
+              ),
+            ),
         ],
       ),
       actions: [
@@ -1034,13 +1062,11 @@ class _PlaylistDialogState extends State<_PlaylistDialog> {
         ),
         TextButton(
           onPressed: () =>
-              Navigator.of(context).pop(_PlaylistChoice.first),
+              Navigator.of(context).pop((_PlaylistChoice.first, null)),
           child: Text(l10n.justTheFirst),
         ),
         FilledButton(
-          onPressed: () => Navigator.of(context).pop(_newQueue
-              ? _PlaylistChoice.allInNewQueue
-              : _PlaylistChoice.all),
+          onPressed: _addAll,
           child: Text(l10n.addAllCount(count)),
         ),
       ],
