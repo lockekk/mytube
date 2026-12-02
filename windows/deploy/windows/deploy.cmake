@@ -11,7 +11,9 @@ list(APPEND CPACK_GENERATOR "ZIP")
 
 # MSI too, when WiX (v4 or later CLI) is installed.
 find_program(WIX_APP wix)
-if(NOT "${WIX_APP}" STREQUAL "")
+# find_program leaves WIX_APP-NOTFOUND, not "", when it finds nothing;
+# if() treats *-NOTFOUND as false.
+if(WIX_APP)
   message(STATUS "WiX Toolset found. Enabling MSI generation.")
   set(CPACK_WIX_VERSION 4)
   list(APPEND CPACK_GENERATOR "WIX")
