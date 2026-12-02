@@ -55,6 +55,8 @@ class QueueBar extends StatelessWidget {
                       // sentence; the count after it is what must show.
                       label: Row(
                         mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
                         children: [
                           ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 160),
@@ -64,7 +66,8 @@ class QueueBar extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          Text('  ${queue.itemsOf(q.id).length}'),
+                          const SizedBox(width: 6),
+                          _ChipCount(queue.itemsOf(q.id).length),
                         ],
                       ),
                       onSelected: (_) => queue.selectQueue(q.id),
@@ -85,6 +88,28 @@ class QueueBar extends StatelessWidget {
           _QueueMenu(services: services),
           const SizedBox(width: 4),
         ],
+      ),
+    );
+  }
+}
+
+/// A queue chip's item count: smaller and fainter than the name, so a
+/// name that ends in a number, or a playlist's title, is not read as
+/// running on into it. Takes the chip's own label style, so it follows
+/// the picked and unpicked colours.
+class _ChipCount extends StatelessWidget {
+  const _ChipCount(this.count);
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final base = DefaultTextStyle.of(context).style;
+    return Text(
+      '$count',
+      style: base.copyWith(
+        fontSize: (base.fontSize ?? 14) * 0.8,
+        color: base.color?.withValues(alpha: 0.6),
       ),
     );
   }
