@@ -26,6 +26,8 @@
   "playAsVideo": "以视频播放",
   "downloadsAgain": "需要重新下载",
   "copyLink": "复制链接",
+  "shareFile": "分享",
+  "couldNotShareFile": "无法分享文件",
   "openInYoutube": "在 YouTube 中打开",
   "showError": "查看错误",
   "restart": "重新下载",

@@ -43,6 +43,8 @@
   "playAsVideo": "Play as video",
   "downloadsAgain": "Downloads again",
   "copyLink": "Copy link",
+  "shareFile": "Share",
+  "couldNotShareFile": "Could not share the file",
   "openInYoutube": "YouTube",
   "showError": "Show error",
   "restart": "Restart",

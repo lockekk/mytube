@@ -7,7 +7,9 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../l10n/l10n.dart';
 import '../../models/queue_item.dart';
 import '../../models/video_source.dart';
+import '../../services/core/debug_logger.dart';
 import '../../services/queue/retry_policy.dart';
+import '../../services/share/file_share.dart';
 import '../../services/share/youtube_app.dart';
 import '../../services/storage/storage_service.dart';
 import '../../services/ytdlp/ytdlp_errors.dart';
@@ -461,6 +463,7 @@ enum _MenuAction {
   play,
   mode,
   copyLink,
+  shareFile,
   youtube,
   move,
   details,
@@ -503,6 +506,8 @@ class _Menu extends StatelessWidget {
                 : PlaybackMode.video);
           case _MenuAction.copyLink:
             unawaited(_copyLink(context, item));
+          case _MenuAction.shareFile:
+            unawaited(_shareFile(context, item));
           case _MenuAction.youtube:
             unawaited(_openInYoutube(context, item));
           case _MenuAction.move:
@@ -569,6 +574,18 @@ class _Menu extends StatelessWidget {
             title: Text(l10n.copyLink),
           ),
         ),
+        // The downloaded file itself, for another app to take: only once
+        // there is a file.
+        if (FileShare.canShare(item))
+          PopupMenuItem(
+            value: _MenuAction.shareFile,
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(LucideIcons.share2, size: 16),
+              title: Text(l10n.shareFile),
+            ),
+          ),
         // Where this one is a YouTube video: the same video in the
         // YouTube app, from where it has got to here.
         if (item.youtubeResumeUrl != null)
@@ -646,6 +663,24 @@ Future<void> _copyLink(BuildContext context, QueueItem item) async {
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(copied)));
+}
+
+/// Hands the downloaded file to the system share sheet, anchored on the
+/// button for the iPad and the Mac, whose sheets are popovers.
+Future<void> _shareFile(BuildContext context, QueueItem item) async {
+  final box = context.findRenderObject() as RenderBox?;
+  final origin =
+      box == null ? null : box.localToGlobal(Offset.zero) & box.size;
+  final messenger = ScaffoldMessenger.of(context);
+  final failed = context.l10n.couldNotShareFile;
+  try {
+    if (await FileShare.share(item, origin: origin)) return;
+  } catch (e) {
+    DebugLogger.log('QueueTile', 'share failed: $e');
+  }
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(failed)));
 }
 
 /// Opens the item in the YouTube app, at the point it has reached here.

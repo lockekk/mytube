@@ -86,6 +86,7 @@ dependencies:
   # the app opens the video page itself and reads what the page's
   # player was given -- see lib/services/douyin/.
   flutter_inappwebview: ^6.1.5
+  share_plus: ^13.3.1
 
 # audio_service asks for audio_session from pub.dev; this makes it take the
 # copy above too, as one app can hold only one of them.
