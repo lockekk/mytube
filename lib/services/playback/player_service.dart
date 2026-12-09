@@ -825,8 +825,10 @@ class PlayerService extends ChangeNotifier {
     // What a download said about its picture belongs to that item.
     if (_current?.id != item.id) _forgetPicture();
     _current = item;
-    // Whatever was waiting to start, this is what starts instead.
-    _waiting = null;
+    // Whatever was waiting to start, this is what starts instead. Not a
+    // restore loading the last item paused: that runs on a cold start,
+    // just after the share that launched the app has begun its wait.
+    if (autoPlay || _waiting?.id == item.id) _waiting = null;
     _videoVisible = item.mode == PlaybackMode.video;
     _position = Duration.zero;
     // A seek into the last item is not one this item will ever reach.
