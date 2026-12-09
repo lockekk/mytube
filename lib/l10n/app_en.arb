@@ -45,6 +45,7 @@
   "copyLink": "Copy link",
   "shareFile": "Share",
   "couldNotShareFile": "Could not share the file",
+  "preparingAudio": "Extracting the audio…",
   "openInYoutube": "YouTube",
   "showError": "Show error",
   "restart": "Restart",

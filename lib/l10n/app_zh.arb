@@ -28,6 +28,7 @@
   "copyLink": "复制链接",
   "shareFile": "分享",
   "couldNotShareFile": "无法分享文件",
+  "preparingAudio": "正在提取音频…",
   "openInYoutube": "在 YouTube 中打开",
   "showError": "查看错误",
   "restart": "重新下载",

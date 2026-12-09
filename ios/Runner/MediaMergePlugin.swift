@@ -26,8 +26,53 @@ class MediaMergePlugin: NSObject, FlutterPlugin {
         return
       }
       merge(video: video, audio: audio, out: out, args: args, result: result)
+    case "extractAudio":
+      guard let args = call.arguments as? [String: String],
+        let src = args["src"], let out = args["out"]
+      else {
+        result(FlutterError(code: "bad_args", message: "src and out are required", details: nil))
+        return
+      }
+      extractAudio(src: src, out: out, result: result)
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+
+  /// Writes the sound of a file to an .m4a, for sharing it on its own.
+  /// iOS has no mp3 encoder, so this is AAC: the sound re-wrapped, which
+  /// takes seconds, and which every app that takes an mp3 takes too.
+  private func extractAudio(src: String, out: String, result: @escaping FlutterResult) {
+    let asset = AVURLAsset(url: URL(fileURLWithPath: src))
+    guard let export = AVAssetExportSession(
+      asset: asset, presetName: AVAssetExportPresetAppleM4A)
+    else {
+      result(FlutterError(code: "failed", message: "no export session for this file", details: nil))
+      return
+    }
+    try? FileManager.default.removeItem(atPath: out)
+    export.outputURL = URL(fileURLWithPath: out)
+    export.outputFileType = .m4a
+    var background = UIBackgroundTaskIdentifier.invalid
+    background = UIApplication.shared.beginBackgroundTask(withName: "mytube.extract") {
+      UIApplication.shared.endBackgroundTask(background)
+      background = .invalid
+    }
+    Task {
+      await export.export()
+      DispatchQueue.main.async {
+        if background != .invalid {
+          UIApplication.shared.endBackgroundTask(background)
+        }
+        if export.status == .completed {
+          result(out)
+        } else {
+          try? FileManager.default.removeItem(atPath: out)
+          result(FlutterError(
+            code: "failed", message: export.error?.localizedDescription ?? "extract failed",
+            details: nil))
+        }
+      }
     }
   }
 

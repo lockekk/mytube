@@ -673,8 +673,16 @@ Future<void> _shareFile(BuildContext context, QueueItem item) async {
       box == null ? null : box.localToGlobal(Offset.zero) & box.size;
   final messenger = ScaffoldMessenger.of(context);
   final failed = context.l10n.couldNotShareFile;
+  final preparing = context.l10n.preparingAudio;
   try {
-    if (await FileShare.share(item, origin: origin)) return;
+    if (await FileShare.share(item, origin: origin, onPreparing: () {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(preparing)));
+    })) {
+      messenger.hideCurrentSnackBar();
+      return;
+    }
   } catch (e) {
     DebugLogger.log('QueueTile', 'share failed: $e');
   }

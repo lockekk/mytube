@@ -3,4 +3,6 @@
     <!-- Downloads, where StorageService keeps them: the app's files
          folder, media/. Shared from there, not copied. -->
     <files-path name="media" path="media/" />
+    <!-- The .mp3 pulled out of a video to share as audio (AudioExtract). -->
+    <cache-path name="share_audio" path="share_audio/" />
 </paths>
