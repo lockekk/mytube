@@ -9,7 +9,6 @@ import '../../models/queue_item.dart';
 import '../playback/dnd.dart';
 import '../playback/mytube_audio_handler.dart';
 import '../playback/player_service.dart';
-import '../playback/screen.dart';
 import '../playback/sleep_log.dart';
 import '../playback/sleep_timer.dart';
 import '../queue/download_keep_alive.dart';
@@ -144,7 +143,6 @@ class AppServices {
     // each item ends; the player in turn tells the timer once playback
     // has actually stopped.
     player
-      ..screenOn = Screen.isOn
       ..stopAtItemEnd = (() => services.sleepTimer.stopAtItemEnd)
       ..onPlaybackEnded = services.sleepTimer.onPlaybackEnded
       ..onItemEnded = sleepLog?.add
@@ -330,7 +328,7 @@ class AppServices {
   static bool wantsAutoPlay({required bool enabled, required bool playing}) =>
       enabled && !playing;
 
-  Future<void> _autoPlay(QueueItem item) async {
+  void _autoPlay(QueueItem item) {
     if (!wantsAutoPlay(
       enabled: settings.autoPlayOnAdd,
       playing: player.playing,
@@ -341,14 +339,7 @@ class AppServices {
     // seconds, so auto-play cannot be a single call. It is a standing
     // intention, held by the player so the media session can show it,
     // that [_maybeStartPending] discharges as soon as either arrives.
-    //
-    // Shared from another app with this one already gone again, and the
-    // screen still on: the user is back in that app, so the link waits
-    // for their tap. See [PlayerService.holdAutoPlay].
-    final held = !player.onScreen && await Screen.isOn() == true;
-    // Asked while something else may have started.
-    if (player.playing) return;
-    player.startWhenReady(item, held: held);
+    player.startWhenReady(item);
     // The stream is what makes this feel immediate rather than eventual.
     // Without one the item still starts — just when its download lands.
     unawaited(queue.ensurePreview(item.id));
@@ -457,7 +448,7 @@ class AppServices {
           } else {
             shareFeedback.value = L10n.current.queuedTitle(item.title);
           }
-          unawaited(_autoPlay(item));
+          _autoPlay(item);
         }
       case AddOutcome.duplicate:
         shareFeedback.value = duplicateMessage(result);
@@ -580,7 +571,7 @@ class AppServices {
       item.mode = mode ?? defaultMode;
       // Typed, pasted or shared, it is the same request: this is the
       // thing the user wants to watch.
-      unawaited(_autoPlay(item));
+      _autoPlay(item);
     }
     return result;
   }
@@ -614,7 +605,7 @@ class AppServices {
         queue.selectQueue(target);
       }
     }
-    if (result.added.isNotEmpty) unawaited(_autoPlay(result.added.first));
+    if (result.added.isNotEmpty) _autoPlay(result.added.first);
     return result;
   }
 
