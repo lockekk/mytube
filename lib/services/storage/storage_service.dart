@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -20,6 +21,11 @@ class StorageService {
   static final instance = StorageService._();
 
   Directory? _root;
+
+  /// Makes the next [root] ask for the folder again, for a test that moves
+  /// the app's storage between runs.
+  @visibleForTesting
+  void forgetRoot() => _root = null;
 
   Future<Directory> root() async {
     final cached = _root;

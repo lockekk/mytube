@@ -15,6 +15,7 @@ import UIKit
     let registry = engineBridge.pluginRegistry
     StoragePlugin.register(with: registry.registrar(forPlugin: "MyTubeStorage")!)
     SharePlugin.register(with: registry.registrar(forPlugin: "MyTubeShare")!)
+    MediaMergePlugin.register(with: registry.registrar(forPlugin: "MyTubeMerge")!)
     DownloadTaskPlugin.register(with: registry.registrar(forPlugin: "MyTubeDownloads")!)
   }
 }

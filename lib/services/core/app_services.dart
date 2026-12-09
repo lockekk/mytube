@@ -12,6 +12,7 @@ import '../playback/player_service.dart';
 import '../playback/sleep_log.dart';
 import '../playback/sleep_timer.dart';
 import '../queue/download_keep_alive.dart';
+import '../storage/media_merge.dart';
 import '../queue/download_manager.dart';
 import '../douyin/douyin_backend.dart';
 import '../share/share_intake.dart';
@@ -116,6 +117,8 @@ class AppServices {
             : ytdlp;
 
     final queue = DownloadManager(backend);
+    // A video comes down as two files on iOS: joined once it has landed.
+    if (Platform.isIOS) queue.mergeFiles = MediaMerge.merge;
     final player = PlayerService(queue)
       ..keepScreenOnForVideo = settings.keepScreenOnForVideo
       ..autoPlayNext = settings.autoPlayNext;
@@ -195,6 +198,10 @@ class AppServices {
       // And a copy at another resolution landing, for the item playing.
       ..onFileReplaced =
           ((item) => player.adoptDownloadedFile(item, replacing: true))
+      // A merge lands at any moment: it moves a file already playing, and
+      // never starts or reopens anything.
+      ..onMerged = ((item) =>
+          player.adoptDownloadedFile(item, replacing: true, onlyFile: true))
       // And before either, the picture of a download in progress, for the
       // item being streamed: the real resolution, long before the file.
       ..onPicture = player.offerGrowingPicture;

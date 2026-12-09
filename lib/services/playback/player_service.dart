@@ -1055,12 +1055,17 @@ class PlayerService extends ChangeNotifier {
   Future<void> adoptDownloadedFile(
     QueueItem item, {
     bool replacing = false,
+    bool onlyFile = false,
   }) async {
     // Deliberately not "only while streaming": a stream that opened and
     // came to nothing leaves the item loaded and silent, and that is
     // exactly the case that most needs the file.
     if (_current?.id != item.id) return;
     if (_source == _Source.file && !replacing) return;
+    // A background change of file (two files merged into one) is for an
+    // item already playing from a file: it must not start a stream that
+    // never played, or move one onto the file.
+    if (onlyFile && _source != _Source.file) return;
     final path = item.filePath;
     if (path == null || !await File(path).exists()) return;
 

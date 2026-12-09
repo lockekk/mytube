@@ -268,6 +268,20 @@ class DownloadManager extends ChangeNotifier {
   /// deleted once this returns.
   Future<void> Function(QueueItem item)? onFileReplaced;
 
+  /// Called when [mergeSplitFiles] has made one file of an item's two,
+  /// so the player can move onto it. Falls back to [onFileReplaced].
+  Future<void> Function(QueueItem item)? onMerged;
+
+  /// Joins a picture file and a sound file into one file, true when it
+  /// did. Set where a video download is two files (iOS, which has no
+  /// ffmpeg to merge them as the download finishes); see
+  /// [mergeSplitFiles]. Left null elsewhere.
+  Future<bool> Function(String video, String audio, String out, [int? seconds])?
+      mergeFiles;
+
+  /// Merges one at a time: each is a long write to the same disk.
+  Future<void> _mergeChain = Future.value();
+
   /// Called on every progress report of a download that is fetching a
   /// picture of its own, so a player streaming that item can move onto
   /// the picture before the merged file exists.
@@ -539,6 +553,12 @@ class DownloadManager extends ChangeNotifier {
     await _loadQueues();
     await _reconcileWithDisk();
     _loaded = true;
+    // Videos left as two files by a build from before they were merged,
+    // or by a merge that did not finish.
+    await _sweepMergeLeftovers();
+    for (final item in _items) {
+      mergeSplitFiles(item);
+    }
     // These rows were written under whatever tier was in force when the
     // app was last closed, which is not necessarily the one it has just
     // opened on. Nothing is running yet, so there is nothing to park —
@@ -791,6 +811,101 @@ class DownloadManager extends ChangeNotifier {
     return item;
   }
 
+  /// Turns a video held as a picture file and a sound file into one file,
+  /// in the background, then moves playback onto it and deletes the two.
+  /// Afterwards the user has the merged file and nothing else.
+  ///
+  /// The two files keep working until it is done, and keep working if it
+  /// fails: the video simply stays as two files and is tried again on the
+  /// next launch. Anything else that happens to the item meanwhile (it is
+  /// removed, restarted, given another resolution) wins, and the merged
+  /// copy is thrown away.
+  void mergeSplitFiles(QueueItem item) {
+    if (mergeFiles == null || item.audioPath == null) return;
+    _mergeChain = _mergeChain.then((_) => _mergeOne(item)).catchError(
+        (Object e, StackTrace s) => DebugLogger.error(_tag, e, s));
+  }
+
+  Future<void> _mergeOne(QueueItem item) async {
+    final merge = mergeFiles;
+    final video = item.filePath;
+    final audio = item.audioPath;
+    if (merge == null || video == null || audio == null) return;
+    if (item.state != ItemState.ready || byId(item.id) == null) return;
+    final out = p.join(p.dirname(video), '${item.id}$_mergingSuffix');
+    DebugLogger.log(_tag, 'merging the files of ${item.title}');
+    final clock = Stopwatch()..start();
+    var merged = false;
+    try {
+      merged = await merge(video, audio, out, item.durationSeconds);
+    } catch (e) {
+      DebugLogger.log(_tag, 'merge failed: ${item.title}: $e');
+    }
+    if (!merged) {
+      await StorageService.instance.deleteFile(out);
+      return;
+    }
+    // All the waiting is done before the check below, and nothing is
+    // awaited between that check and the change it allows: removing,
+    // restarting or re-fetching the item in the meantime must not be
+    // overwritten by a merge that started before it.
+    final done = p.join(p.dirname(out), '${item.id}.merged.mp4');
+    int size;
+    try {
+      size = await File(out).length();
+      await File(out).rename(done);
+    } catch (e) {
+      DebugLogger.log(_tag, 'merged file unusable: ${item.title}: $e');
+      await StorageService.instance.deleteFile(out);
+      await StorageService.instance.deleteFile(done);
+      return;
+    }
+    // Still the same two files, still in the queue.
+    final unchanged = byId(item.id) != null &&
+        item.state == ItemState.ready &&
+        item.filePath == video &&
+        item.audioPath == audio;
+    if (!unchanged) {
+      await StorageService.instance.deleteFile(done);
+      return;
+    }
+    item
+      ..filePath = done
+      ..audioPath = null
+      ..fileSizeBytes = size;
+    DebugLogger.log(
+        _tag, 'merged in ${clock.elapsedMilliseconds} ms: ${item.title}');
+    _notify();
+    await save();
+    // The player moves onto the new file, where it has got to. The old
+    // ones are safe to delete under it: it reads on from the handle it
+    // holds.
+    try {
+      await (onMerged ?? onFileReplaced)?.call(item).timeout(_swapGrace);
+    } catch (_) {
+      // The player logs its own failures.
+    }
+    await StorageService.instance.deleteFile(video);
+    await StorageService.instance.deleteFile(audio);
+  }
+
+  static const _mergingSuffix = '.merging.mp4';
+
+  /// A merge the app was closed in the middle of leaves its half-written
+  /// file behind.
+  Future<void> _sweepMergeLeftovers() async {
+    try {
+      final root = await StorageService.instance.root();
+      await for (final entity in root.list(recursive: true)) {
+        if (entity is File && entity.path.endsWith(_mergingSuffix)) {
+          await entity.delete();
+        }
+      }
+    } catch (e) {
+      DebugLogger.log(_tag, 'could not sweep merge leftovers: $e');
+    }
+  }
+
   Future<void> remove(String id) async {
     final item = byId(id);
     if (item == null) return;
@@ -1009,6 +1124,7 @@ class DownloadManager extends ChangeNotifier {
       if (oldAudio != item.audioPath) {
         await StorageService.instance.deleteFile(oldAudio);
       }
+      mergeSplitFiles(item);
     } on YtdlpException catch (e) {
       DebugLogger.log(_tag, 'no ${resolution.label}: ${e.message}');
       // YouTube has dropped the format since it was checked: ask again
@@ -1578,6 +1694,9 @@ class DownloadManager extends ChangeNotifier {
       }
     }
 
+    // Two files become one in the background, once the item is ready and
+    // the swap above is out of the way.
+    mergeSplitFiles(item);
     await _pump();
   }
 

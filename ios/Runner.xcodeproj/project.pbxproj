@@ -23,6 +23,7 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		CBF8544A4E3EF25759067C2C /* StoragePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F15FD393B169F73845D0C66 /* StoragePlugin.swift */; };
+		A1B2C3D4E5F60718293A4B5C /* MediaMergePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5D /* MediaMergePlugin.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 /* End PBXBuildFile section */
 
@@ -87,6 +88,7 @@
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
 		7F15FD393B169F73845D0C66 /* StoragePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StoragePlugin.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B5D /* MediaMergePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MediaMergePlugin.swift; sourceTree = "<group>"; };
 		93F3FD8924F691F7ABC79C8E /* Pods-Runner.profile.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.profile.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.profile.xcconfig"; sourceTree = "<group>"; };
 		9458FA32C2AF4596E966F3B2 /* Runner.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
 		96C217193C5CB6CD482DADAA /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -200,6 +202,7 @@
 				425402179095177A41DAA1AD /* SharePlugin.swift */,
 				12FFF026174F2D1AD0404A1C /* DownloadTaskPlugin.swift */,
 				7F15FD393B169F73845D0C66 /* StoragePlugin.swift */,
+				A1B2C3D4E5F60718293A4B5D /* MediaMergePlugin.swift */,
 				9458FA32C2AF4596E966F3B2 /* Runner.entitlements */,
 			);
 			path = Runner;
@@ -518,6 +521,7 @@
 				0744DD5EE9276ABCDBEDF916 /* SharePlugin.swift in Sources */,
 				BDBB84AA743955C9051F392E /* DownloadTaskPlugin.swift in Sources */,
 				CBF8544A4E3EF25759067C2C /* StoragePlugin.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5C /* MediaMergePlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
