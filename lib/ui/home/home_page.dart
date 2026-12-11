@@ -166,8 +166,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// Offers the queues for links just shared in. They are in the queue on
-  /// screen already; picking another moves them, and dismissing the
-  /// sheet leaves them where they are.
+  /// screen already. The picker moves them to the chosen queue or, on
+  /// timeout, to the default queue. Dismissing it keeps them where they are.
   Future<void> _drainQueueChoice() async {
     if (!mounted || _choosingQueue) return;
     final queue = _services.queue;
@@ -187,6 +187,7 @@ class _HomePageState extends State<HomePage> {
         _services,
         title: l10n.chooseQueueTitle(shared.length),
         selectedId: from,
+        autoPickDefault: true,
       );
     } finally {
       _choosingQueue = false;

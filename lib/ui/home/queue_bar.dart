@@ -423,6 +423,7 @@ Future<String?> pickQueue(
   required String title,
   String? selectedId,
   Set<String> exclude = const {},
+  bool autoPickDefault = false,
 }) async {
   final picked = await showModalBottomSheet<String>(
     context: context,
@@ -455,8 +456,12 @@ Future<String?> pickQueue(
                       size: 18,
                       color: q.id == selectedId ? scheme.primary : null,
                     ),
-                    title: Text(l10n.queueName(q)),
-                    trailing: Text('${queue.itemsOf(q.id).length}'),
+                    title: autoPickDefault && q.isDefault
+                        ? _DefaultQueueCountdown(name: l10n.queueName(q))
+                        : Text(l10n.queueName(q)),
+                    trailing: autoPickDefault && q.isDefault
+                        ? null
+                        : Text('${queue.itemsOf(q.id).length}'),
                     selected: q.id == selectedId,
                     onTap: () => Navigator.of(context).pop(q.id),
                   ),
@@ -481,3 +486,57 @@ Future<String?> pickQueue(
 /// What [pickQueue]'s sheet returns for its "new queue" entry. Not a
 /// queue id: those start with a `q`, or are `default`.
 const _newQueue = '+new';
+
+class _DefaultQueueCountdown extends StatefulWidget {
+  const _DefaultQueueCountdown({required this.name});
+
+  final String name;
+
+  @override
+  State<_DefaultQueueCountdown> createState() => _DefaultQueueCountdownState();
+}
+
+class _DefaultQueueCountdownState extends State<_DefaultQueueCountdown> {
+  static const _durationSeconds = 3;
+  int _remaining = _durationSeconds;
+  late final Timer _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (timer.tick < _durationSeconds) {
+        setState(() => _remaining = _durationSeconds - timer.tick);
+        return;
+      }
+      timer.cancel();
+      final route = ModalRoute.of(context);
+      if (route == null || !route.isActive) return;
+      if (route.isCurrent) {
+        Navigator.of(context).pop(MediaQueue.defaultId);
+      } else {
+        // A second share can open a playlist prompt above this sheet.
+        Navigator.of(context).removeRoute(route, MediaQueue.defaultId);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Text.rich(
+    TextSpan(
+      text: widget.name,
+      children: [
+        TextSpan(
+          text: '($_remaining)',
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+      ],
+    ),
+  );
+}
